@@ -310,8 +310,9 @@ OBZ_TEAM_ID=TEAMID OBZ_NOTARY_PROFILE=obz-notary \
 
 # On this Linux build host (apple-codesign; no Mac, no keychain):
 OBZ_TEAM_ID=347TJ27QGM \
-OBZ_SIGN_P12=~/OmniBazaar/apple/devid.p12 OBZ_SIGN_P12_PASSWORD=… \
-OBZ_API_KEY_FILE=~/OmniBazaar/apple/obz-notary-key.json \
+OBZ_SIGN_P12=~/OmniBazaar/apple/devid-new.p12 \
+OBZ_SIGN_P12_PASSWORD="$(sudo -n /usr/local/sbin/ob-agent env get APPLE_DEVID_P12_PASSWORD)" \
+OBZ_API_KEY_FILE=~/OmniBazaar/apple/notary-key.json \
   ./Installers/listing-node/macos-notarize-linux.sh \
   omnibazaar-listing-node-<v>-macos.zip
 ```
@@ -368,7 +369,8 @@ Apple's own verdict from the notary log, not an opinion:
    `notarytool` — our release workflow already has that runner, and the same certificate
    (`.p12`) and key (`.p8` + issuer + key id) drop into it as secrets unchanged.
 3. **Credentials live at `~/OmniBazaar/apple/`** (mode 600, not in any repository):
-   `devid.p12` + `devid.p12.password`, `AuthKey_5V38R6JL2S.p8`, and `notary-key.json`
+   `devid-new.p12` (2026-11-28 replacement; password `APPLE_DEVID_P12_PASSWORD` in the sealed
+   store), the team key `AuthKey_G6CMU2B38V.p8`, and `notary-key.json`
    (issuer, key id and private key in the one file `--api-key-file` takes). Team ID
    `347TJ27QGM`, issuer `a82f3a84-4b4b-412c-bb02-f3360e4bf425`, key id `5V38R6JL2S`.
 

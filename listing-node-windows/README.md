@@ -204,7 +204,7 @@ shows "Windows protected your PC"; that prompt is the honest current state.
 | Verification tool | `osslsigncode` | Always pass `-CAfile /etc/ssl/certs/ca-certificates.crt -TSA-CAfile …`; without them the timestamp silently "fails" and reads as success |
 | Phone / token | SimplySign app (activated) — 6-digit code per signing | For a one-off manual sign: `ssign -T <code>`. The **base32 seed** behind the activation QR is kept outside this repository, in a `0600` file under the release operator's home directory (the same value as the `CERTUM_OTP` CI secret), and is used for unattended signing. |
 | CI path | `Installers/.github/workflows/listing-node-windows.yml`, `signing` environment | `CERTUM_EMAIL` + `CERTUM_OTP` secrets present since 2026-11-15; run **43746786621** built AND signed with no human code |
-| macOS identity | `~/OmniBazaar/apple/devid.p12` + `devid-cert.pem` (Developer ID Application, 2026-11-10), `~/.local/bin/rcodesign` | Notarization path: `macos-notarize-linux.sh`; not yet run for a published mac artifact |
+| macOS identity | `~/OmniBazaar/apple/devid-new.p12` (Developer ID Application, rotated 2026-11-28, serial `653DB181…`, password in the sealed store as `APPLE_DEVID_P12_PASSWORD`), `~/.local/bin/rcodesign` | Notarization path: `macos-notarize-linux.sh`; not yet run for a published mac artifact |
 | Reference | memory `reference_certum_code_signing_certificate.md` | Identity fields, traps, exact commands |
 
 🛑 **Version rule:** an installer's hash must describe *signed* bytes, so the signature goes in
