@@ -110,8 +110,14 @@ echo "Downloading verifier bundle …"
 curl -fsSL "${RELEASE_BASE}/v${VERSION}/${VERIFIER}" -o "$VERIFIER"
 # The verifier is the code that decides whether the release is authentic, and it
 # arrives from the same host as the release. Until its hash is anchored on-chain,
-# pin it here: OBZ_VERIFIER_SHA256=<sha256> makes the script refuse a bundle that
-# does not match the value published in the repository for this version.
+# pin it here: OBZ_VERIFIER_SHA256=<sha256> (or put the value in a file and pass
+# OBZ_VERIFIER_SHA256_FILE=<path>) makes the script refuse a bundle that does not
+# match. The value must come from somewhere other than the host serving this
+# script — the release announcement, the release owner, or a previously verified
+# machine. It is the sha256 of the `omnibazaar-verifier-<version>.tar.gz` file.
+if [[ -z "${OBZ_VERIFIER_SHA256:-}" && -n "${OBZ_VERIFIER_SHA256_FILE:-}" ]]; then
+  OBZ_VERIFIER_SHA256="$(tr -d ' \n\r\t' < "${OBZ_VERIFIER_SHA256_FILE}")"
+fi
 if [[ -n "${OBZ_VERIFIER_SHA256:-}" ]]; then
   actual="$(sha256sum "$VERIFIER" | awk '{print $1}')"
   if [[ "$actual" != "${OBZ_VERIFIER_SHA256}" ]]; then
@@ -122,8 +128,26 @@ if [[ -n "${OBZ_VERIFIER_SHA256:-}" ]]; then
   fi
   echo -e "${GREEN}✓ Verifier bundle matches the pinned hash${NC}"
 else
-  echo -e "${YELLOW}⚠ OBZ_VERIFIER_SHA256 is not set: the verifier's own integrity is not anchored.${NC}"
-  echo -e "${YELLOW}  Pin it from https://omnibazaar.com/releases before trusting a node install.${NC}"
+  # 🛑 An unset pin is a REFUSAL, not a warning. The verifier is the code that
+  # decides whether the release is authentic and it arrives from the same origin
+  # as the release, so running it unpinned makes one web-host compromise equal to
+  # root on every new node. The hash for each release is published next to the
+  # artifact (`releases/<component>-<version>/release-info.json`, field
+  # `verifierSha256`). Set OBZ_ALLOW_UNPINNED_VERIFIER=1 to proceed anyway, and
+  # only on a machine you are already treating as trusted.
+  if [[ "${OBZ_ALLOW_UNPINNED_VERIFIER:-0}" != "1" ]]; then
+    echo -e "${RED}✗ OBZ_VERIFIER_SHA256 is not set — refusing to run an unanchored verifier.${NC}"
+    echo "  The value is the sha256 of ${VERIFIER}, obtained from somewhere OTHER than"
+    echo "  the host serving this installer (release announcement, release owner, or a"
+    echo "  previously verified machine). Then re-run with either:"
+    echo "    OBZ_VERIFIER_SHA256=<sha256> $0"
+    echo "    OBZ_VERIFIER_SHA256_FILE=<file containing the sha256> $0"
+    echo "  To accept the risk explicitly: OBZ_ALLOW_UNPINNED_VERIFIER=1 $0"
+    rm -f "$VERIFIER"
+    exit 1
+  fi
+  echo -e "${YELLOW}⚠ OBZ_ALLOW_UNPINNED_VERIFIER=1: running a verifier whose own integrity is not anchored.${NC}"
+  echo -e "${YELLOW}  This machine must already be trusted; a compromised release host now means root here.${NC}"
 fi
 mkdir -p verifier && tar -xzf "$VERIFIER" -C verifier
 
