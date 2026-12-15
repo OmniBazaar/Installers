@@ -8,6 +8,8 @@
 # release against the on-chain UpdateRegistry binaryHash (the trust anchor —
 # tampering is caught even though the download host is public), then delegate to
 # the repo's install-gateway-validator.sh in non-interactive MAINNET mode.
+# Mainnet operators must also export OBZ_PUBLIC_IP and OBZ_PUBLIC_HTTPS_HOST
+# (see gateway.env.example) so this node can register itself in Bootstrap.sol.
 #
 # This script provisions everything EXCEPT the P-Chain consensus-join, which the
 # installer prints as guided manual steps after verifying AVAX funding.

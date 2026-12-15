@@ -45,7 +45,15 @@ flow is verified.
 ## Installer env knobs (set by the package/bootstrap; overridable)
 
 `OBZ_NONINTERACTIVE`, `OBZ_NETWORK`, `OBZ_AVALANCHEGO_VERSION`, `OBZ_RPC_URL`,
-`OBZ_BLOCKCHAIN_ID`, `OBZ_NODE_ID`, `OBZ_HTTP_HOST/PORT`, `OBZ_DB_*`,
-`OBZ_GATEWAY_MIN_*`, `OBZ_MIN_AVAX`, `OBZ_SKIP_BUILD`, `OBZ_DRY_RUN`
+`OBZ_BLOCKCHAIN_ID`, `OBZ_NODE_ID`, `OBZ_HTTP_HOST/PORT`, `OBZ_PUBLIC_IP`,
+`OBZ_PUBLIC_HTTPS_HOST`, `OBZ_DB_*`, `OBZ_GATEWAY_MIN_*`, `OBZ_MIN_AVAX`,
+`OBZ_SKIP_BUILD`, `OBZ_DRY_RUN`
 (verification only — skips all privileged side effects). Bare interactive runs
 keep the original fuji defaults so existing behaviour is unchanged.
+
+Mainnet installs require `OBZ_PUBLIC_IP` (the public IPv4 advertised in
+`Bootstrap.sol`; `OBZ_HTTP_HOST` is only the bind address) and
+`OBZ_PUBLIC_HTTPS_HOST` (the DNS hostname terminating TLS at this node, so the
+apps can discover it). Each external gateway registers its own wallet address
+and its own avalanchego NodeID from the local Info API — separately from the
+founder's five entries.
