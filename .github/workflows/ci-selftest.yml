@@ -14,31 +14,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Validator
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: OmniBazaar/Validator
           path: Validator
           token: ${{ secrets.OBZ_CHECKOUT_TOKEN }}
       - name: Checkout WebApp
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: OmniBazaar/WebApp
           path: WebApp
           token: ${{ secrets.OBZ_CHECKOUT_TOKEN }}
       - name: Checkout Packages
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: OmniBazaar/Packages
           path: packages
           token: ${{ secrets.OBZ_CHECKOUT_TOKEN }}
       - name: Checkout Wallet
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: OmniBazaar/Wallet
           path: Wallet
           token: ${{ secrets.OBZ_CHECKOUT_TOKEN }}
       - name: Checkout Coin
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: OmniBazaar/Coin
           path: Coin
