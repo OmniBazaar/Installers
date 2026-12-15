@@ -10,8 +10,8 @@
 # Build hosts — each OS builds on its OWN native runner so the staged
 # node_modules carry the right native binaries (sharp ships per-platform via
 # optionalDependencies; cross-building would bundle the wrong platform's libs):
-#   - Linux AppImage/.deb + headless .debs → SELF-HOSTED runner (label
-#       [self-hosted, linux]) on your Hetzner box. No Wine needed anymore.
+#   - Linux AppImage/.deb + headless .debs → GitHub-hosted `ubuntu-latest`.
+#       No Wine needed anymore.
 #   - Windows .exe (NSIS)                  → GitHub-hosted `windows-latest`.
 #   - macOS .dmg + notarization            → GitHub-hosted `macos-latest` (only fires
 #       on a release, keeping the 10x macOS minute multiplier spend minimal).
@@ -55,12 +55,12 @@ env:
   OBZ_VERSION: ${{ github.event.inputs.version || github.ref_name }}
 
 jobs:
-  # ── Desktop app: Linux on the self-hosted runner ─────────────────────────────
+  # ── Desktop app: Linux on GitHub-hosted runner ───────────────────────────────
   # Each OS builds on its own native runner so the staged node_modules carry the
   # right native binaries (sharp ships per-platform via optionalDependencies;
   # building --win on Linux/Wine would bundle Linux binaries — broken on Windows).
   desktop-linux:
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -156,7 +156,7 @@ jobs:
 
   # ── Headless Linux packages + release tarballs + verifier ────────────────────
   server-packages:
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
