@@ -1,9 +1,10 @@
 name: CI self-test
 
 # Cheap, manual sanity check that the OBZ_CHECKOUT_TOKEN repo secret can read the
-# sibling repos the release workspace-reconstruction needs (Validator, WebApp,
-# Packages). No build, no publish — just the cross-repo checkouts. Run it from the
-# Actions tab (or `gh workflow run ci-selftest.yml`) after rotating the token.
+# five sibling repos the release workspace-reconstruction needs (Validator,
+# WebApp, Packages, Wallet, Coin). No build, no publish — just the cross-repo
+# checkouts. Run it from the Actions tab (or `gh workflow run ci-selftest.yml`)
+# after rotating the token.
 
 on:
   workflow_dispatch:
@@ -30,7 +31,19 @@ jobs:
           repository: OmniBazaar/Packages
           path: packages
           token: ${{ secrets.OBZ_CHECKOUT_TOKEN }}
+      - name: Checkout Wallet
+        uses: actions/checkout@v4
+        with:
+          repository: OmniBazaar/Wallet
+          path: Wallet
+          token: ${{ secrets.OBZ_CHECKOUT_TOKEN }}
+      - name: Checkout Coin
+        uses: actions/checkout@v4
+        with:
+          repository: OmniBazaar/Coin
+          path: Coin
+          token: ${{ secrets.OBZ_CHECKOUT_TOKEN }}
       - name: Confirm
         run: |
-          echo "OBZ_CHECKOUT_TOKEN can read all three sibling repos:"
-          ls -d Validator WebApp packages
+          echo "OBZ_CHECKOUT_TOKEN can read all five sibling repos:"
+          ls -d Validator WebApp packages Wallet Coin
