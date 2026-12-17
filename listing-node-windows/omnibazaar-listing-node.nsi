@@ -74,7 +74,7 @@ ShowInstDetails show
 ; every build. LegalCopyright is required by the same policy (makensis warns without it).
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
-VIAddVersionKey "CompanyName" "OmniBazaar"
+VIAddVersionKey "CompanyName" "Omni Administration Ltd"
 VIAddVersionKey "FileDescription" "${APPNAME} installer"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"

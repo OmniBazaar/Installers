@@ -110,6 +110,11 @@ describe("the NSIS installer", () => {
     expect(firstDeleteAt).toBeGreaterThan(stopAt);
   });
 
+  it("names the signing legal entity in the version resource", () => {
+    expect(iss).toContain('VIAddVersionKey "CompanyName" "Omni Administration Ltd"');
+    expect(iss).toContain('VIAddVersionKey "LegalCopyright" "© 2026 Omni Administration Ltd"');
+  });
+
   it("runs the same manager the Linux installer drives", () => {
     expect(iss).toContain('"$INSTDIR\\app\\${APPEXE}" install --root "$INSTDIR"');
     expect(iss).toContain('"$INSTDIR\\app\\${APPEXE}" start --root "$INSTDIR"');
