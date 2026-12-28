@@ -245,11 +245,27 @@ export function stageRuntimeApp(input) {
   const migrationsFrom = join(validator, RUNTIME_MIGRATION_DIR);
   const migrationsTo = join(app, RUNTIME_MIGRATION_DIR);
   mkdirSync(migrationsTo, { recursive: true });
-  for (const entry of readdirSync(migrationsFrom, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".sql")) continue;
-    cpSync(join(migrationsFrom, entry.name), join(migrationsTo, entry.name), {
-      preserveTimestamps: true,
-    });
+  const presentMigrations = existsSync(migrationsFrom)
+    ? readdirSync(migrationsFrom, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".sql"))
+        .map((entry) => entry.name)
+        .sort()
+    : [];
+  const unexpectedMigrations = presentMigrations.filter(
+    (name) => !REQUIRED_MIGRATIONS.includes(name),
+  );
+  if (unexpectedMigrations.length > 0) {
+    throw new Error(
+      `Unexpected listing-node migration file(s): ${unexpectedMigrations.join(", ")}. ` +
+        `Add each file explicitly to REQUIRED_MIGRATIONS so the packaged allow-list stays exact.`,
+    );
+  }
+  for (const name of REQUIRED_MIGRATIONS) {
+    const from = join(migrationsFrom, name);
+    if (!existsSync(from)) {
+      throw new Error(`Required listing-node migration is missing: ${from}`);
+    }
+    cpSync(from, join(migrationsTo, name), { preserveTimestamps: true });
   }
 
   let runtimePackage;

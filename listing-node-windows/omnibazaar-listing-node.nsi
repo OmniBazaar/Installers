@@ -91,6 +91,14 @@ VIAddVersionKey "LegalCopyright" "© 2026 Omni Administration Ltd"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Spanish"
+!insertmacro MUI_LANGUAGE "French"
+!insertmacro MUI_LANGUAGE "German"
+!insertmacro MUI_LANGUAGE "Italian"
+!insertmacro MUI_LANGUAGE "Portuguese"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "Japanese"
+!insertmacro MUI_LANGUAGE "Korean"
+!insertmacro MUI_LANGUAGE "Russian"
 
 Section "Install"
   SetShellVarContext current
@@ -106,7 +114,7 @@ Section "Install"
   ; so an unsigned test build still runs while saying so on stderr.
   !ifdef VERIFYSIGNATURE
   DetailPrint "Checking the installer's digital signature ..."
-  nsExec::ExecToStack 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$s = Get-AuthenticodeSignature -LiteralPath $\"$EXEPATH$\"; if ($$s.Status -ne $\"Valid$\") { exit 1 }; if ($$s.SignerCertificate.Subject -notmatch $\"Omni$\") { exit 1 }; exit 0"'
+  nsExec::ExecToStack 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$s = Get-AuthenticodeSignature -LiteralPath $\"$EXEPATH$\"; if ($$s.Status -ne $\"Valid$\") { exit 1 }; $$c = $$s.SignerCertificate; if ($$c.Subject -notmatch $\"O=Omni Administration Ltd$\" -or $$c.Subject -notmatch $\"CN=Omni Administration Ltd$\" -or $$c.Issuer -notmatch $\"CN=Certum Code Signing 2021 CA$\") { exit 1 }; exit 0"'
   Pop $0
   Pop $1
   StrCmp $0 "0" signatureOk
@@ -164,8 +172,8 @@ Section "Install"
   StrCmp $0 "0" installOk
 
   MessageBox MB_ICONSTOP|MB_OK \
-    "The node could not finish installing.$\r$\n$\r$\nThe details are in:$\r$\n$INSTDIR\logs\install.log$\r$\n$\r$\nSend that file, plus the folder listing of $INSTDIR. Nothing was sent on chain and no key was created."
-  Goto afterStart
+    "The node could not finish installing.$\r$\n$\r$\nThe details are in:$\r$\n$INSTDIR\logs\install.log$\r$\n$\r$\nSend that file, plus the folder listing of $INSTDIR.$\r$\n$\r$\nNo transaction was sent on chain. The installer did not create shortcuts or an uninstall entry. Check $INSTDIR\config\listing-node.env to see whether an identity is already present; existing data and identity are kept. Fix the cause and run the installer again."
+  Goto installFailed
 
   installOk:
   DetailPrint "Starting the node ..."
@@ -215,19 +223,42 @@ Section "Install"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APPNAME}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "OmniBazaar"
+  WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "Omni Administration Ltd"
   WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+  Goto sectionDone
+
+  installFailed:
+  DetailPrint "Install failed; shortcuts, startup entry and uninstall entry were not created."
+
+  sectionDone:
 SectionEnd
 
 Section "Uninstall"
   SetShellVarContext current
   ; Stop first, while the program still exists: PostgreSQL must be shut down rather
-  ; than left holding an open handle in a directory about to be removed.
-  ExecWait '"$INSTDIR\app\${APPEXE}" stop --root "$INSTDIR"'
+  ; than left holding an open handle in a directory about to be removed. Invoke the
+  ; bundled node.exe directly rather than the .cmd wrapper: a wrapper pause on error
+  ; can hang an unattended uninstall.
+  IfFileExists "$INSTDIR\app\node.exe" 0 uninstallStopDone
+    nsExec::ExecToLog '"$INSTDIR\app\node.exe" "$INSTDIR\app\dist\cli\listingNodeManage.js" stop --root "$INSTDIR"'
+    Pop $0
+    StrCmp $0 "0" uninstallStopped
+      MessageBox MB_ICONSTOP|MB_OK "The node or its database could not be stopped cleanly. Nothing was removed. Check the log or run doctor, then uninstall again."
+      Abort
+  uninstallStopped:
+    ; Manager uninstall removes the software and update scratch/rollback copies
+    ; while keeping data/ and config/ (no --purge on Windows).
+    nsExec::ExecToLog '"$INSTDIR\app\node.exe" "$INSTDIR\app\dist\cli\listingNodeManage.js" uninstall --root "$INSTDIR"'
+    Pop $0
+  uninstallStopDone:
 
+  ; Launchers the manager writes on Windows start are removed even if the manager
+  ; could not run during uninstall.
+  Delete "$INSTDIR\start-node.bat"
+  Delete "$INSTDIR\start-hidden.vbs"
   RMDir /r "$INSTDIR\app"
   RMDir /r "$INSTDIR\pgsql"
   Delete "$INSTDIR\uninstall.exe"

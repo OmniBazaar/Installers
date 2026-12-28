@@ -145,13 +145,32 @@ built. Delete it and download it again from https://get.omnibazaar.com/node-soft
 MSG
   exit 3
 fi
+# A checksum manifest only checks the files it names. Refuse an archive that carries
+# extra unlisted files as well as one with a changed or missing listed file.
+manifest_actual="$(mktemp "\${TMPDIR:-/tmp}/obz-listing-files.XXXXXX")"
+manifest_expected="$(mktemp "\${TMPDIR:-/tmp}/obz-listing-manifest.XXXXXX")"
+(
+  cd "$here"
+  find . \\( -type f -o -type l \\) ! -name SHA256SUMS -print | sed 's#^\\./##' | LC_ALL=C sort > "$manifest_actual"
+  sed -E 's/^[0-9a-fA-F]{64}  //' SHA256SUMS | LC_ALL=C sort > "$manifest_expected"
+)
+if ! diff -q "$manifest_actual" "$manifest_expected" >/dev/null; then
+  rm -f "$manifest_actual" "$manifest_expected"
+  cat >&2 <<'MSG'
+This package contains files not listed in SHA256SUMS (or omits listed files), so
+nothing has been installed. Delete it and download it again from
+https://get.omnibazaar.com/node-software/
+MSG
+  exit 3
+fi
+rm -f "$manifest_actual" "$manifest_expected"
 
 # Optional, and the only check that proves provenance rather than integrity: compare the
 # archive you downloaded with the hash this network published on chain. Off by default
 # because it needs the network; pass the path to the file you downloaded:
 #   OBZ_VERIFY_ARCHIVE=/home/you/Downloads/omnibazaar-listing-node-<v>-linux-x64.tar.gz
 if [ -n "\${OBZ_VERIFY_ARCHIVE:-}" ]; then
-  if ! "$node_bin" "$manager" verify --archive "$OBZ_VERIFY_ARCHIVE"; then
+  if ! "$node_bin" "$manager" verify --archive "$OBZ_VERIFY_ARCHIVE" --root "$root"; then
     cat >&2 <<'MSG'
 The downloaded archive does not match the release published on the OmniCoin chain.
 Nothing has been installed. Delete it and download it again from

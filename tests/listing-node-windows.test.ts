@@ -106,17 +106,62 @@ describe("the NSIS installer", () => {
     expect(iss).toContain("doctor --root");
   });
 
-  it("stops the node before removing files", () => {
+  it("stops the node with bundled node.exe before removing files and launchers", () => {
     const uninstall = iss.slice(iss.indexOf('Section "Uninstall"'));
     const stopAt = uninstall.indexOf("stop --root");
     const firstDeleteAt = uninstall.indexOf("RMDir /r");
     expect(stopAt).toBeGreaterThan(-1);
     expect(firstDeleteAt).toBeGreaterThan(stopAt);
+    expect(uninstall).not.toContain("${APPEXE}");
+    expect(uninstall).not.toContain("ExecWait");
+    expect(uninstall).toContain("listingNodeManage.js\" stop --root");
+    expect(uninstall).toContain("listingNodeManage.js\" uninstall --root");
+    expect(uninstall).toContain("Nothing was removed");
+    expect(uninstall).toContain('Delete "$INSTDIR\\start-node.bat"');
+    expect(uninstall).toContain('Delete "$INSTDIR\\start-hidden.vbs"');
   });
 
-  it("names the signing legal entity in the version resource", () => {
+  it("pins the exact legal signer identity in the self-signature check", () => {
+    expect(iss).toContain('O=Omni Administration Ltd');
+    expect(iss).toContain('CN=Omni Administration Ltd');
+    expect(iss).toContain('CN=Certum Code Signing 2021 CA');
+    expect(iss).not.toContain('SignerCertificate.Subject -notmatch $\\"Omni$\\"');
+  });
+
+  it("does not create shortcuts or an uninstall entry after a failed manager install", () => {
+    const failJump = iss.indexOf("Goto installFailed");
+    const shortcutAt = iss.indexOf('CreateShortCut "$SMPROGRAMS');
+    const failLabel = iss.indexOf("installFailed:");
+    expect(failJump).toBeGreaterThan(-1);
+    expect(shortcutAt).toBeGreaterThan(failJump);
+    expect(failLabel).toBeGreaterThan(shortcutAt);
+    expect(iss).toContain("The installer did not create shortcuts or an uninstall entry");
+    expect(iss).toContain("Check $INSTDIR\\config\\listing-node.env");
+    expect(iss).not.toContain("no key was created");
+  });
+
+  it("names the signing legal entity in the version resource and Add/Remove Programs", () => {
     expect(iss).toContain('VIAddVersionKey "CompanyName" "Omni Administration Ltd"');
     expect(iss).toContain('VIAddVersionKey "LegalCopyright" "© 2026 Omni Administration Ltd"');
+    expect(iss).toContain('WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "Omni Administration Ltd"');
+    expect(iss).not.toContain('"Publisher" "OmniBazaar"');
+  });
+
+  it("supports the ten console languages in the installer wizard", () => {
+    for (const language of [
+      "English",
+      "Spanish",
+      "French",
+      "German",
+      "Italian",
+      "Portuguese",
+      "SimpChinese",
+      "Japanese",
+      "Korean",
+      "Russian",
+    ]) {
+      expect(iss).toContain(`!insertmacro MUI_LANGUAGE "${language}"`);
+    }
   });
 
   it("uses the normalized -DVERSION for the installer file and product metadata", () => {
@@ -160,6 +205,13 @@ describe("the staging script", () => {
     expect(helper).not.toContain('["install", "--omit=dev"');
     expect(script).not.toContain("npm\", [\"install\"");
     expect(script).not.toContain('"ethers": "^');
+  });
+
+  it("derives the install root in the Windows wrappers and only pauses interactively", () => {
+    expect(script).toContain('--root "%OBZ_ROOT%"');
+    expect(script).toContain('for %%I in ("%~dp0..")');
+    expect(script).toContain('OBZ_NO_PAUSE pause');
+    expect(script).not.toContain("if errorlevel 1 pause");
   });
 });
 
@@ -330,8 +382,16 @@ describe("the Windows bundle staging", () => {
       files: Array<{ path: string }>;
     };
     expect(bundleManifest.files.some((entry) => entry.path === "app/package.json")).toBe(true);
-    expect(readFileSync(join(out, "obz-listing-node.cmd"), "utf8")).toContain(
-      'listingNodeManage.js',
+    const rootWrapper = readFileSync(join(out, "obz-listing-node.cmd"), "utf8");
+    const appWrapper = readFileSync(
+      join(app, "obz-listing-node.cmd"),
+      "utf8",
     );
+    expect(rootWrapper).toContain("listingNodeManage.js");
+    expect(rootWrapper).toContain("app\\node.exe");
+    expect(rootWrapper).toContain('--root "%OBZ_ROOT%"');
+    expect(appWrapper).toContain('for %%I in ("%~dp0..")');
+    expect(appWrapper).toContain('--root "%OBZ_ROOT%"');
+    expect(appWrapper).toContain("OBZ_NO_PAUSE");
   }, 60_000);
 });

@@ -13,6 +13,7 @@
 
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -39,6 +40,12 @@ const REAL_PG_DIR = process.env.OBZ_TEST_PG_DIR ?? "/tmp/opencode/pgtest2/pgsql"
 const HAS_REAL_BUILD =
   existsSync(join(REAL_VALIDATOR, "dist", "listing-node.js")) &&
   existsSync(join(REAL_PG_DIR, "bin", "initdb"));
+const CLEAN_SMOKE_SCRIPT = join(
+  INSTALLERS,
+  "scripts",
+  "listing-node-clean-smoke.sh",
+);
+const HAS_PODMAN = spawnSync("podman", ["--version"], { encoding: "utf8" }).status === 0;
 
 /** Run the build script with arguments. */
 function run(
@@ -269,6 +276,28 @@ describe("the package build", () => {
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("incomplete");
     expect(result.stderr).toContain("dist/api/ListingNodeConsole.js");
+  });
+
+  it("refuses unexpected migration files instead of shipping an unlisted SQL file", () => {
+    const validator = fakeValidator();
+    writeFileSync(
+      join(validator, "migrations", "listing-node", "999_wip.sql"),
+      "-- not on the allow-list\n",
+      "utf8",
+    );
+    const result = run([
+      "--validator",
+      validator,
+      "--out",
+      join(work, "out"),
+      "--version",
+      "1.2.3",
+      "--platforms",
+      "macos",
+    ]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("Unexpected listing-node migration");
+    expect(result.stderr).toContain("999_wip.sql");
   });
 
   it("refuses a malformed or missing version instead of stamping it", () => {
@@ -521,6 +550,13 @@ describe("the install script inside the archive", () => {
     expect(source).not.toContain("echo $OBZ_DB_URL");
   });
 
+  it("verifies a downloaded archive against the archive's own install root", () => {
+    const source = readFileSync(SCRIPT, "utf8");
+    expect(source).toContain(
+      'verify --archive "$OBZ_VERIFY_ARCHIVE" --root "$root"',
+    );
+  });
+
   it("fails closed when no checksum tool exists", () => {
     const source = readFileSync(SCRIPT, "utf8");
     expect(source).toContain("No SHA-256 tool");
@@ -683,6 +719,12 @@ realDescribe("the real staged Linux and macOS archives", () => {
     expect(migrationFiles).toContain(
       "listing-node/app/migrations/listing-node/004_node_gas_drips_pending.sql",
     );
+    expect(migrationFiles).toEqual([
+      "listing-node/app/migrations/listing-node/001_listings.sql",
+      "listing-node/app/migrations/listing-node/002_node_state.sql",
+      "listing-node/app/migrations/listing-node/003_listings_status_suspended.sql",
+      "listing-node/app/migrations/listing-node/004_node_gas_drips_pending.sql",
+    ]);
     expect(
       migrationFiles.every((e) => e.startsWith("listing-node/app/migrations/listing-node/")),
     ).toBe(true);
@@ -885,6 +927,46 @@ exit 0
       "obz-listing-node <install|start|stop|restart|status",
     );
   }, 60_000);
+
+  (HAS_PODMAN ? it : it.skip)(
+    "installs the real Linux archive in a clean Ubuntu 24.04 container with no system PostgreSQL or Docker",
+    () => {
+      const result = spawnSync("bash", [CLEAN_SMOKE_SCRIPT, linuxArchive], {
+        encoding: "utf8",
+        timeout: 300_000,
+        env: { ...process.env, OBZ_NODE_BIN: process.execPath },
+      });
+      expect(result.status).toBe(0);
+      expect(`${result.stdout}${result.stderr}`).toContain("CLEAN_SMOKE_OK");
+    },
+    300_000,
+  );
+
+  it("install.sh refuses extra unlisted files in an extracted archive", () => {
+    const copy = join(work, "extra-files-extract");
+    cpSync(linuxExtract, copy, { recursive: true });
+    const root = join(copy, "listing-node");
+    writeFileSync(join(root, "extra-unlisted.txt"), "tampered\n", "utf8");
+    const home = join(work, "extra-home");
+    mkdirSync(home, { recursive: true });
+    try {
+      const refused = spawnSync("sh", [join(root, "install.sh")], {
+        cwd: root,
+        env: {
+          ...process.env,
+          HOME: home,
+          OBZ_NODE: "/bin/true",
+          OBZ_BIN_DIR: join(home, ".local", "bin"),
+        },
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(refused.status).toBe(3);
+      expect(refused.stderr).toContain("not listed in SHA256SUMS");
+    } finally {
+      rmSync(copy, { recursive: true, force: true });
+    }
+  });
 
   it("install.sh refuses to skip checksum verification when no checksum tool exists", () => {
     const root = join(linuxExtract, "listing-node");

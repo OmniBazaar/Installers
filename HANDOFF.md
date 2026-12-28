@@ -44,6 +44,46 @@ Release scripts are repointed to mainnet (chain 88008).
 <!-- END OF RETAINED HEADING SECTION                                -->
 <!-- ============================================================= -->
 
+## 2026-12-28 — listing-node continuation: P2/P3 fixes, proof, 1.0.23 staging
+
+- **P2/P3 `/qual` fixes:** schema revision checksum tracking (`schema_versions`,
+  transactional apply/resume, mismatch/unknown fail closed, `--allow-schema-mismatch`);
+  Windows NSIS failure message/shortcut skip, direct `node.exe` uninstall (no `.cmd`
+  pause hang), legal publisher `Omni Administration Ltd`, launcher cleanup, ten MUI
+  languages (custom text English-only documented); Windows app wrapper derives install
+  root; archive verify passes `--root`; checkout installer detects password-protected
+  existing PostgreSQL and fails with `OBZ_DB_URL` guidance; checkout relative root
+  canonicalized; console CSP/security headers with per-response nonces; gas faucet HTTP
+  status/reason surfaced; provider destroy in `finally`; `app.failed`/`app.previous`/
+  `.update` removed on uninstall and documented; stale Website/WebApp/docs claims fixed
+  in source (Website not pushed/deployed).
+- **Automated clean smoke test:** `Installers/scripts/listing-node-clean-smoke.sh` +
+  container script documented setup (Ubuntu 24.04, host Node binary + libatomic
+  mounted, no system PostgreSQL/Docker); wired into
+  `tests/listing-node-packaging.test.ts`; passed on the staged 1.0.23 Linux archive.
+- **Windows VM harness:** `listing-node-windows/vm-acceptance.ps1` and
+  `VM-ACCEPTANCE.md` committed; acceptance proof remains **UNVERIFIED** (no Windows VM/
+  ISO/libvirt on host; self-hosted runner is Linux; Wine 9.0 amd64 only).
+- **macOS:** runtime/notarization **UNVERIFIED** (no macOS host/runner; no notarization
+  material in `~/OmniBazaar/apple`); static plist no-shell/per-root tests and
+  `bash -n` notarize scripts pass; 1.0.23 macOS zip has no pgsql/ELF.
+- **Verification:** Installers 4 suites / 71 tests pass; Validator listing-node suites
+  pass (final counts in review report); two-user container DB denial passed; isolated
+  ephemeral YugabyteDB 003/004 + schema tracking passed; live systemd user-unit
+  stop/install/start sequence passed on a disposable unit; real listing-node boot with
+  hanging RPC/failing gateway returned bounded degraded health and logs.
+- **Next release staging:** next version **1.0.23** staged at
+  `/tmp/opencode/listing-node-next-1.0.23/` (Linux sha256 `d02cfa1d…0df2aa4`, macOS
+  `ff731a09…b3c4d67`, Windows unsigned `a8174657…853c7a1`; manifest unsigned). No
+  publish/sign/deploy happened and `releases/listing-node-1.0.22` is untouched.
+  Founder laptop signs manifest with `Coin/scripts/founder/sign-listing-node-manifest.ps1`
+  (Coin commit `71a1e2f`, raw URLs 200/sha256 matched); release host stages manifest +
+  `.sig` with `scripts/release/stage-listing-node-manifest-signature.mjs --version
+  1.0.23 --sig <path>`. Apply
+  `Validator/migrations/20261228_node_gas_drips_pending.sql` to the shared gateway DB
+  before deploying the new gateway build. Release readiness remains **NO-GO** until
+  1.0.23 is signed and published.
+
 ## 2026-06-03 — Installers project Phases 0–5 DONE; first mainnet release LIVE
 
 ### What shipped (all committed + pushed except where noted)

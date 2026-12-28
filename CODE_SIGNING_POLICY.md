@@ -3,8 +3,13 @@
 This policy covers **OmniBazaar software for Windows**: the listing-node installer
 (`omnibazaar-listing-node-<version>-win-x64-setup.exe`) and the uninstaller embedded in
 it. Nothing else is signed under this policy: the macOS and Linux packages are not
-Authenticode-signed (macOS uses Apple notarization), and the web applications ship
-through their own distribution channels.
+Authenticode-signed, macOS builds are not notarized yet, and the web applications ship
+through their own distribution channels. Linux and macOS packages are checked with
+SHA-256SUMS, and the Linux archive hash is attested on the OmniCoin chain.
+
+Release 1.0.22's Linux and macOS archives contain only PostgreSQL client tools and
+cannot install as published. They must not be used; the next rebuilt release replaces
+them.
 
 The certificate is issued by **Certum** (Asseco) to **Omni Administration Ltd**; the
 private key never leaves Certum's hardware security module, and signing is performed in
@@ -61,15 +66,21 @@ raise an "Unknown publisher" prompt.
    computed. Verified on 2026-11-15 against a real signed installer: subject
    `C=VG, L=Road Town, O=Omni Administration Ltd, CN=Omni Administration Ltd`, issuer
    `CN=Certum Code Signing 2021 CA`, timestamp from `CN=Certum Timestamping 2021 CA`. Authenticode changes the bytes, so the
-   hash published in the release record — and attested on the OmniCoin chain — always
-   describes the signed file an operator downloads.
+   hash published in the release manifest always describes the signed file an operator
+   downloads. The Linux archive hash is attested on the OmniCoin chain; a future release
+   also publishes a per-platform manifest signed by the on-chain publisher for macOS
+   and Windows verification.
 6. A release whose source commit has not been reviewed does not get signed, and a
    signing run without an approval does not start.
 
 Reproducing a build: the workflow, the pinned inputs and the staging script are all in
-the repository. The hash of every artifact is published beside the release, and
-`obz-listing-node verify --archive <file>` compares a download with the hash recorded in
-the on-chain `UpdateRegistry`.
+the repository. The hash of every artifact is published beside the release. The
+on-chain `UpdateRegistry` record covers the Linux archive, and
+`obz-listing-node verify --archive <file>` compares a Linux download with it. For macOS
+and Windows it requires a signed per-platform manifest; release 1.0.22 has none, so the
+command reports that it cannot verify those platforms rather than comparing them with
+the Linux hash. Check the Windows installer's Authenticode signature separately with
+`osslsigncode` (with CA and TSA files) or Windows `Get-AuthenticodeSignature`.
 
 ## Team roles
 

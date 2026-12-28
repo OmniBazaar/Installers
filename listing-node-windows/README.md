@@ -83,7 +83,12 @@ Release 1.0.22 yields `dist/omnibazaar-listing-node-1.0.22-win-x64-setup.exe`
 that `verify --archive` checks against the on-chain publisher for macOS/Windows. No
 production key exists on the build host; an unsigned build warns and fails closed.
 `dist/` and `out/` are gitignored: a build output must never look like a source change.
-The nine-digit per-file manifest is inside the bundle as `bundle-manifest.json`.
+`bundle-manifest.json` inside the bundle is a JSON list of every file with its path,
+SHA-256 and byte size (no nine-digit field). The installer wizard declares the same ten
+MUI languages as the console (`English`, `Spanish`, `French`, `German`, `Italian`,
+`Portuguese`, `SimpChinese`, `Japanese`, `Korean`, `Russian`); the product-specific
+finish/failure text in the NSIS script is currently authored in English, while MUI's
+standard wizard text uses the selected language.
 
 `tools.lock.json` pins the two third-party inputs (Node and PostgreSQL for Windows)
 by URL and SHA-256, so a rebuild is reproducible and a changed upstream artifact is
@@ -109,14 +114,20 @@ Windows. This was run on Linux, against real PostgreSQL 16 binaries, as a non-ro
 user, with the bundle staged exactly as above:
 
 ```
-install   → initdb, cluster on 127.0.0.1:55440, role + database, 2 migrations, identity
-start     → node detached, log opened, pid recorded
+install   → initdb, cluster on 127.0.0.1:55440, role + database, 4 migrations (001–004), identity
+start     → node detached, log opened, node-written numeric pid verified
 status    → database running, node running, /health 200 with both jobs
 catalogue → GET /api/v1/marketplace/listings 200 {"scope":"own", …}
 rotate    → 11 MB log rotated to listing-node.log.1
 uninstall → program removed, data/ and config/ kept
-reinstall → identity kept (same node address), schema re-applied, /health 200
+reinstall → identity kept (same node address), schema re-applied/checked, /health 200
 ```
+
+The 2026-12-28 hardening also makes a failed manager install skip Start Menu, Startup,
+and uninstall registry entries; the uninstaller calls the bundled `node.exe` directly
+(instead of the `.cmd` wrapper) so a failed stop cannot hang on `pause`; removes
+`start-node.bat`/`start-hidden.vbs`; and writes the legal publisher
+`Omni Administration Ltd` to Add/Remove Programs.
 
 ## When an install "did nothing"
 
@@ -136,6 +147,13 @@ message if `app\node.exe` is missing afterwards — antivirus and Controlled Fol
 Access are the usual reasons a copy silently does not land.
 
 ## What still needs a Windows virtual machine
+
+**Status 2026-12-28: UNVERIFIED on this Linux host** (no Windows 10/11 VM/ISO/libvirt or
+Windows runner; only a Linux self-hosted runner and Wine 9.0 amd64 without a 32-bit
+prefix). A runnable harness and complete checklist are committed in
+[`vm-acceptance.ps1`](vm-acceptance.ps1) and [`VM-ACCEPTANCE.md`](VM-ACCEPTANCE.md); run
+them on a clean Windows 10 22H2/Windows 11 profile and report PASS only when every check
+passes.
 
 These cannot be proven anywhere else, and P4's exit criteria name them:
 
@@ -182,7 +200,7 @@ osslsigncode verify -in <outdir>/<installer.exe> \
 Both `verification: ok` lines must appear: without `-CAfile`/`-TSA-CAfile`, `osslsigncode`
 reports the signature as good and the timestamp as failed, which looks like success.
 
-- **CI:** `.github/workflows/listing-node-windows.yml` builds and signs on
+- **CI:** `Installers/.github/workflows/listing-node-windows.yml` (from the Installers repository root) builds and signs on
   `ubuntu-latest` with `ssign` (pinned by SHA-256), behind a `signing` environment that
   needs a human approval. Secrets: `CERTUM_EMAIL`, `CERTUM_OTP` (the TOTP seed).
 - 🛑 **The approval gate is live (2026-11-15).** The `signing` environment carries a

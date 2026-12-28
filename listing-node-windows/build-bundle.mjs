@@ -205,17 +205,32 @@ function stageValidator(validator, into, version) {
  * @param into - Bundle directory.
  */
 function writeWrapper(into) {
-  const content = [
+  const appContent = [
     "@echo off",
+    "setlocal",
     "rem OmniBazaar listing node — runs the manager with the bundled Node runtime.",
-    "rem %~dp0 is this program's directory, so the bundle can live anywhere.",
-    `"%~dp0node.exe" "%~dp0dist\\cli\\listingNodeManage.js" %*`,
-    "if errorlevel 1 pause",
+    "rem This file lives in <root>\\app; the node's root is its parent directory.",
+    `for %%I in ("%~dp0..") do set "OBZ_ROOT=%%~fI"`,
+    `"%~dp0node.exe" "%~dp0dist\\cli\\listingNodeManage.js" --root "%OBZ_ROOT%" %*`,
+    "set \"EXITCODE=%ERRORLEVEL%\"",
+    "if not \"%EXITCODE%\"==\"0\" if not defined OBZ_NO_PAUSE pause",
+    "exit /b %EXITCODE%",
     "",
   ].join("\r\n");
-  writeFileSync(join(into, "app", "obz-listing-node.cmd"), content, "utf8");
-  // At the bundle root as well, for the installer to place beside the program.
-  writeFileSync(join(into, "obz-listing-node.cmd"), content, "utf8");
+  writeFileSync(join(into, "app", "obz-listing-node.cmd"), appContent, "utf8");
+  // At the bundle root as well, so the staged bundle can be driven in place.
+  const rootContent = [
+    "@echo off",
+    "setlocal",
+    "rem OmniBazaar listing node — staged bundle wrapper (root contains app\\).",
+    `for %%I in ("%~dp0.") do set "OBZ_ROOT=%%~fI"`,
+    `"%~dp0app\\node.exe" "%~dp0app\\dist\\cli\\listingNodeManage.js" --root "%OBZ_ROOT%" %*`,
+    "set \"EXITCODE=%ERRORLEVEL%\"",
+    "if not \"%EXITCODE%\"==\"0\" if not defined OBZ_NO_PAUSE pause",
+    "exit /b %EXITCODE%",
+    "",
+  ].join("\r\n");
+  writeFileSync(join(into, "obz-listing-node.cmd"), rootContent, "utf8");
 }
 
 /**
