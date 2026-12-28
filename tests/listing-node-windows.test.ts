@@ -10,10 +10,14 @@
  * list: each was found by running the installer, not by reading it.
  */
 
-import { readFileSync } from "fs";
-import { join } from "path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 
 const ROOT = join(__dirname, "..", "listing-node-windows");
+const INSTALLERS = join(__dirname, "..");
+const RUNTIME_MANIFEST = join(INSTALLERS, "listing-node", "runtime");
 
 /**
  * Read one packaging file as text.
@@ -87,10 +91,10 @@ describe("the NSIS installer", () => {
   });
 
   it("checks the install exit code and does not start a node that failed to install", () => {
-    const install = iss.indexOf('install --root');
-    const pop = iss.indexOf('Pop $0', install);
-    const failBranch = iss.indexOf('The node could not finish installing');
-    const start = iss.indexOf(' start --root');
+    const install = iss.indexOf("install --root");
+    const pop = iss.indexOf("Pop $0", install);
+    const failBranch = iss.indexOf("The node could not finish installing");
+    const start = iss.indexOf(" start --root");
     expect(pop).toBeGreaterThan(install);
     expect(failBranch).toBeGreaterThan(pop);
     // `start` is only reached through the success label.
@@ -99,7 +103,7 @@ describe("the NSIS installer", () => {
   });
 
   it("offers one diagnostic screen an operator can paste", () => {
-    expect(iss).toContain('doctor --root');
+    expect(iss).toContain("doctor --root");
   });
 
   it("stops the node before removing files", () => {
@@ -115,6 +119,13 @@ describe("the NSIS installer", () => {
     expect(iss).toContain('VIAddVersionKey "LegalCopyright" "© 2026 Omni Administration Ltd"');
   });
 
+  it("uses the normalized -DVERSION for the installer file and product metadata", () => {
+    expect(iss).toContain('OutFile "${OUTDIR}\\omnibazaar-listing-node-${VERSION}-win-x64-setup.exe"');
+    expect(iss).toContain('VIProductVersion "${VERSION}.0"');
+    expect(iss).toContain('VIAddVersionKey "FileVersion" "${VERSION}"');
+    expect(iss).toContain('VIAddVersionKey "ProductVersion" "${VERSION}"');
+  });
+
   it("runs the same manager the Linux installer drives", () => {
     expect(iss).toContain('"$INSTDIR\\app\\${APPEXE}" install --root "$INSTDIR"');
     expect(iss).toContain('"$INSTDIR\\app\\${APPEXE}" start --root "$INSTDIR"');
@@ -123,20 +134,204 @@ describe("the NSIS installer", () => {
 
 describe("the staging script", () => {
   const script = read("build-bundle.mjs");
+  const helper = readFileSync(
+    join(INSTALLERS, "listing-node", "runtime-manifest.mjs"),
+    "utf8",
+  );
 
   it("requires the files whose absence breaks a first run", () => {
-    // config/ is read at boot; pgsql/lib and pgsql/share are what initdb needs.
+    // config/ is read at boot; pgsql/lib and pgsql/share are what initdb needs; all
+    // three server executables must be present.
     expect(script).toContain("config/listing-node-surface.json");
     expect(script).toContain("pgsql/lib");
     expect(script).toContain("pgsql/share");
     expect(script).toContain("pgsql/bin/initdb.exe");
+    expect(script).toContain("pgsql/bin/pg_ctl.exe");
+    expect(script).toContain("pgsql/bin/postgres.exe");
+    expect(script).toContain("app/package-lock.json");
   });
 
   it("fails the build when the node was never built", () => {
     expect(script).toContain("npm run build");
   });
 
-  it("installs production dependencies in the bundle rather than copying a workspace tree", () => {
-    expect(script).toContain("--omit=dev");
+  it("installs production dependencies from the lockfile with npm ci instead of npm install", () => {
+    expect(helper).toContain('["ci", "--omit=dev", "--no-audit", "--no-fund"]');
+    expect(helper).not.toContain('["install", "--omit=dev"');
+    expect(script).not.toContain("npm\", [\"install\"");
+    expect(script).not.toContain('"ethers": "^');
   });
+});
+
+describe("version handling across the Windows packaging path", () => {
+  it("passes one normalized version to the bundle builder and NSIS -DVERSION", () => {
+    const source = readFileSync(
+      join(INSTALLERS, "listing-node", "build-artifacts.mjs"),
+      "utf8",
+    );
+    expect(source).toContain('"--version", version');
+    expect(source).toContain("`-DVERSION=${version}`");
+    expect(source).toContain("omnibazaar-listing-node-${version}-win-x64-setup.exe");
+  });
+
+  it("strips the tag prefix before writing Validator/package.json.version in CI", () => {
+    const workflow = readFileSync(
+      join(INSTALLERS, ".github", "workflows", "listing-node-windows.yml"),
+      "utf8",
+    );
+    const stripAt = workflow.indexOf('version="${VERSION#listing-node-v}"');
+    const secondStripAt = workflow.indexOf('version="${version#v}"');
+    const writeAt = workflow.indexOf("pkg.version = process.env.VERSION");
+    expect(stripAt).toBeGreaterThan(-1);
+    expect(secondStripAt).toBeGreaterThan(stripAt);
+    expect(writeAt).toBeGreaterThan(secondStripAt);
+    expect(workflow).toContain('VERSION="$version" node -e');
+    expect(workflow).toContain('--version "$version"');
+  });
+});
+
+describe("the Windows bundle staging", () => {
+  let work = "";
+
+  beforeEach(() => {
+    work = mkdtempSync(join(tmpdir(), "obz-win-bundle-"));
+  });
+
+  afterEach(() => {
+    rmSync(work, { recursive: true, force: true });
+  });
+
+  /** Build fake minimal inputs for build-bundle.mjs. */
+  function makeInputs(options: { omitPostgres?: boolean } = {}): {
+    validator: string;
+    node: string;
+    pg: string;
+  } {
+    const validator = join(work, "validator");
+    for (const file of [
+      "dist/listing-node.js",
+      "dist/cli/listingNodeManage.js",
+      "dist/api/ListingNodeConsole.js",
+      "dist/gateway-validator.js",
+      "config/listing-node-surface.json",
+      "config/gateway-validator.json",
+      "migrations/listing-node/001_listings.sql",
+      "migrations/listing-node/002_node_state.sql",
+      "migrations/listing-node/003_listings_status_suspended.sql",
+      "migrations/listing-node/004_node_gas_drips_pending.sql",
+      "migrations/20260101_gateway.sql",
+    ]) {
+      const path = join(validator, file);
+      mkdirSync(join(path, ".."), { recursive: true });
+      writeFileSync(path, "fake\n", "utf8");
+    }
+    writeFileSync(join(validator, "package.json"), '{"name":"fake","version":"invalid"}\n', "utf8");
+    const node = join(work, "node");
+    mkdirSync(node, { recursive: true });
+    writeFileSync(join(node, "node.exe"), "fake", "utf8");
+    const pg = join(work, "pg");
+    mkdirSync(join(pg, "bin"), { recursive: true });
+    mkdirSync(join(pg, "lib"), { recursive: true });
+    mkdirSync(join(pg, "share"), { recursive: true });
+    writeFileSync(join(pg, "lib", "x"), "lib", "utf8");
+    writeFileSync(join(pg, "share", "postgres.bki"), "bki", "utf8");
+    for (const exe of ["initdb.exe", "pg_ctl.exe", "postgres.exe"]) {
+      if (options.omitPostgres === true && exe === "postgres.exe") continue;
+      writeFileSync(join(pg, "bin", exe), "MZfakeexe", "utf8");
+    }
+    return { validator, node, pg };
+  }
+
+  /** Run build-bundle.mjs. */
+  function runBundle(args: string[]): { status: number | null; stdout: string; stderr: string } {
+    const result = spawnSync(process.execPath, [join(ROOT, "build-bundle.mjs"), ...args], {
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+  }
+
+  it("fails on an invalid version before staging anything", () => {
+    const inputs = makeInputs();
+    const result = runBundle([
+      "--validator",
+      inputs.validator,
+      "--out",
+      join(work, "out"),
+      "--version",
+      "not-a-version",
+      "--node-runtime",
+      inputs.node,
+      "--pg-dir",
+      inputs.pg,
+    ]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Invalid version");
+    expect(existsSync(join(work, "out", "app"))).toBe(false);
+  });
+
+  it("requires postgres.exe in the Windows PostgreSQL distribution", () => {
+    const inputs = makeInputs({ omitPostgres: true });
+    const result = runBundle([
+      "--validator",
+      inputs.validator,
+      "--out",
+      join(work, "out"),
+      "--version",
+      "1.0.22",
+      "--node-runtime",
+      inputs.node,
+      "--pg-dir",
+      inputs.pg,
+    ]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("missing bin/postgres.exe");
+  });
+
+  it("stages only the allow-list, with a normalized version, lockfile and Windows wrapper", () => {
+    const inputs = makeInputs();
+    const out = join(work, "out");
+    const result = runBundle([
+      "--validator",
+      inputs.validator,
+      "--out",
+      out,
+      "--version",
+      "v1.0.22",
+      "--node-runtime",
+      inputs.node,
+      "--pg-dir",
+      inputs.pg,
+    ]);
+    expect(result.status).toBe(0);
+    const app = join(out, "app");
+    const pkg = JSON.parse(readFileSync(join(app, "package.json"), "utf8")) as {
+      version?: string;
+      dependencies?: Record<string, string>;
+    };
+    const manifest = JSON.parse(
+      readFileSync(join(RUNTIME_MANIFEST, "package.json"), "utf8"),
+    ) as { dependencies: Record<string, string> };
+    expect(pkg.version).toBe("1.0.22");
+    expect(pkg.dependencies).toEqual(manifest.dependencies);
+    expect(readFileSync(join(app, "package-lock.json"), "utf8")).toBe(
+      readFileSync(join(RUNTIME_MANIFEST, "package-lock.json"), "utf8"),
+    );
+    expect(existsSync(join(app, "dist", "gateway-validator.js"))).toBe(false);
+    expect(existsSync(join(app, "dist", "listing-node.js"))).toBe(true);
+    expect(existsSync(join(app, "config", "gateway-validator.json"))).toBe(false);
+    expect(existsSync(join(app, "config", "listing-node-surface.json"))).toBe(true);
+    expect(existsSync(join(app, "migrations", "20260101_gateway.sql"))).toBe(false);
+    expect(existsSync(join(app, "migrations", "listing-node", "001_listings.sql"))).toBe(true);
+    expect(existsSync(join(out, "obz-listing-node.cmd"))).toBe(true);
+    expect(existsSync(join(app, "obz-listing-node.cmd"))).toBe(true);
+    expect(existsSync(join(out, "pgsql", "bin", "postgres.exe"))).toBe(true);
+    const bundleManifest = JSON.parse(readFileSync(join(out, "bundle-manifest.json"), "utf8")) as {
+      files: Array<{ path: string }>;
+    };
+    expect(bundleManifest.files.some((entry) => entry.path === "app/package.json")).toBe(true);
+    expect(readFileSync(join(out, "obz-listing-node.cmd"), "utf8")).toContain(
+      'listingNodeManage.js',
+    );
+  }, 60_000);
 });

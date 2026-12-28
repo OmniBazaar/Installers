@@ -1,0 +1,12 @@
+{
+  "name": "omnibazaar-listing-node",
+  "private": true,
+  "version": "0.0.0",
+  "description": "OmniBazaar listing node runtime",
+  "dependencies": {
+    "ethers": "6.18.0",
+    "express": "4.22.3",
+    "pg": "8.23.1",
+    "winston": "3.19.0"
+  }
+}

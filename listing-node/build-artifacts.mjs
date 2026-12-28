@@ -10,18 +10,21 @@
  *
  * What each package contains, and why:
  *
- * - **`app/`** — compiled `dist/`, `config/` (the surface manifest, read at boot),
- *   `migrations/listing-node/`, `package.json` and a **production** `node_modules`.
- *   The checkout's `node_modules` is hoisted to the monorepo root, so a copy is not a
- *   working tree; it is installed in the bundle directory instead.
- * - **`pgsql/`** — optional on Linux (a bundled PostgreSQL, when `--pg-dir` is given),
- *   never on macOS (Homebrew's `postgresql@16` is the documented path), always on
- *   Windows (by `build-bundle.mjs`).
- * - **`install.sh`** — chooses the database and calls the one manager. It contains no
- *   decisions: if this file ever grows a second copy of a rule, that rule will drift.
+ * - **`app/`** — only the allow-listed listing-node runtime compiled modules (the
+ *   transitive closure of the node entry point, CLI manager and operator console),
+ *   `config/listing-node-surface.json`, `migrations/listing-node/`, `package.json`,
+ *   `package-lock.json` and exact production dependencies installed with `npm ci`.
+ * - **`pgsql/`** — required on Linux (the complete PostgreSQL server distribution,
+ *   copied so Debian-style relative layouts keep working and made self-contained by
+ *   bundling the server binaries' non-glibc shared libraries), never on macOS
+ *   (Homebrew's `postgresql@16` or an external server is the documented path), always
+ *   on Windows (by `build-bundle.mjs`).
+ * - **`install.sh`** — chooses the database, calls the one manager and installs the
+ *   `obz-listing-node` command in a user-writable bin directory.
  *
- * The bundle is refused when a required part is missing, so a broken artefact fails
- * here, on the build machine, rather than on an operator's first run.
+ * The bundle is refused when a required part is missing or when a Linux build is given
+ * a PostgreSQL client-only directory, so a broken artefact fails here, on the build
+ * machine, rather than on an operator's first run.
  *
  * Usage:
  *   node build-artifacts.mjs --validator ../../Validator --out ./out --version 1.0.25
@@ -35,48 +38,42 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
+  closeSync,
   cpSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
+  readSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Wallet } from "ethers";
+
+import {
+  assertAppComplete as assertRuntimeAppComplete,
+  makePostgresSelfContained,
+  normalizePostgresLayout,
+  resolveVersion,
+  stageRuntimeApp,
+  validatePostgresDistribution,
+  validateRuntimeSources,
+} from "./runtime-manifest.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-
-/** Production dependencies the node actually loads. */
-const RUNTIME_DEPS = {
-  ethers: "^6.13.0",
-  express: "^4.19.2",
-  pg: "^8.11.5",
-  winston: "^3.11.0",
-};
-
-/** Parts every `app/` must have, checked after staging. */
-const REQUIRED_APP = [
-  "dist/listing-node.js",
-  "dist/cli/listingNodeManage.js",
-  "dist/api/ListingNodeConsole.js",
-  "config/listing-node-surface.json",
-  "migrations/listing-node/001_listings.sql",
-  "migrations/listing-node/002_node_state.sql",
-  "package.json",
-  "node_modules/express/package.json",
-  "node_modules/pg/package.json",
-  "node_modules/ethers/package.json",
-];
 
 /**
  * The install script shipped inside the Linux and macOS archives.
  *
- * It does three things and delegates everything else: pick the database, refuse to
- * guess when there is none, and call the manager. The refusal text is the documentation
- * for the one external dependency a stranger will hit.
+ * It does four things and delegates everything else: verify the package manifest
+ * (failing closed when no checksum tool exists), pick the database, call the manager,
+ * and install the `obz-listing-node` command in a user-writable bin directory. The
+ * refusal text is the documentation for the one external dependency a stranger will
+ * hit.
  * @returns Shell script contents.
  */
 export function installScript() {
@@ -118,24 +115,35 @@ fi
 # Every file this package will install, checked against the manifest written by the
 # build. Catches a truncated download, a proxy that re-packed the archive, and any file
 # edited after extraction. It does NOT prove who built it - that is the hash published
-# on the OmniCoin chain (see the closing message).
-if [ -f "$here/SHA256SUMS" ]; then
-  if command -v sha256sum >/dev/null 2>&1; then
-    sums="sha256sum -c --quiet"
-  elif command -v shasum >/dev/null 2>&1; then
-    sums="shasum -a 256 -c -s"
-  else
-    sums=""
-  fi
-  if [ -n "$sums" ] && ! ( cd "$here" && $sums SHA256SUMS ); then
-    cat >&2 <<'MSG'
+# on the OmniCoin chain (see the closing message). Fail closed when the manifest is
+# missing OR when no checksum tool exists rather than silently skipping the check.
+if [ ! -f "$here/SHA256SUMS" ]; then
+  cat >&2 <<'MSG'
+This package has no SHA256SUMS manifest, so its files cannot be verified.
+Nothing has been installed. Delete it and extract the archive again, or download it
+from https://get.omnibazaar.com/node-software/
+MSG
+  exit 3
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+  sums="sha256sum -c --quiet"
+elif command -v shasum >/dev/null 2>&1; then
+  sums="shasum -a 256 -c -s"
+else
+  cat >&2 <<'MSG'
+No SHA-256 tool (sha256sum or shasum) was found, so this package's files cannot be verified.
+Nothing has been installed.
+MSG
+  exit 3
+fi
+if ! ( cd "$here" && $sums SHA256SUMS ); then
+  cat >&2 <<'MSG'
 This package does not match its own file manifest, so nothing has been installed.
 
 That means the download was damaged, or files inside it were changed after it was
 built. Delete it and download it again from https://get.omnibazaar.com/node-software/
 MSG
-    exit 3
-  fi
+  exit 3
 fi
 
 # Optional, and the only check that proves provenance rather than integrity: compare the
@@ -153,22 +161,41 @@ MSG
   fi
 fi
 
-db_args="--pg-port \${OBZ_PG_PORT:-55432}"
+# An existing external-database installation keeps its NODE_DATABASE_URL in the
+# protected identity file. Reinstalling (for example on macOS, which has no bundled
+# PostgreSQL) must not require the operator to repeat OBZ_DB_URL; let the manager
+# resolve the mode from the identity unless a new URL is supplied.
+EXISTING_EXTERNAL_DB=0
+if [ -z "\${OBZ_DB_URL:-}" ] && [ -f "$root/config/listing-node.env" ]; then
+  existing_url=$(sed -n 's/^NODE_DATABASE_URL=//p' "$root/config/listing-node.env" | head -n 1)
+  existing_mode=$(sed -n 's/^NODE_DATABASE_MODE=//p' "$root/config/listing-node.env" | head -n 1)
+  if [ -n "$existing_url" ] && { [ "$existing_mode" = "external" ] || { [ -z "$existing_mode" ] && [ ! -x "$here/pgsql/bin/initdb" ]; }; }; then
+    EXISTING_EXTERNAL_DB=1
+  fi
+fi
+
+set -- --root "$root" --pg-port "\${OBZ_PG_PORT:-55432}"
 if [ -n "\${OBZ_DB_URL:-}" ]; then
-  db_args="--db-url $OBZ_DB_URL"
+  set -- "$@" --db-url "$OBZ_DB_URL"
+elif [ "$EXISTING_EXTERNAL_DB" = "1" ]; then
+  # Existing external identity: the manager uses NODE_DATABASE_URL from the file.
+  :
 elif [ -x "$here/pgsql/bin/initdb" ]; then
   # A bundled PostgreSQL: the manager creates the cluster inside the root.
   :
 elif [ "$(uname -s)" = "Darwin" ]; then
   cat >&2 <<'MSG'
-This package does not bundle PostgreSQL on macOS. Install it once, then run this again:
+This package does not bundle PostgreSQL on macOS, because the package ships no Linux
+database binaries. Install a native PostgreSQL server once:
 
   brew install postgresql@16
   brew services start postgresql@16
 
-Or point the installer at a server you already run:
+Then run this installer again and point it at that server:
 
   OBZ_DB_URL=postgres://user:password@127.0.0.1:5432/listing_node ./install.sh
+
+Or use a server you already run with the same OBZ_DB_URL setting.
 
 Nothing has been changed on this machine.
 MSG
@@ -189,13 +216,67 @@ MSG
   exit 2
 fi
 
-# Install the node, then start it: an installer that leaves a program installed but
-# not running is the installer this project replaced. Both steps are the manager's.
-# shellcheck disable=SC2086
-"$node_bin" "$manager" install --root "$root" $db_args
-"$node_bin" "$manager" start --root "$root" $db_args
+# Install the node, then install the obz-listing-node command, then start the node: an
+# installer that leaves a program installed but not running is the installer this
+# project replaced. Both install and start are the manager's.
+"$node_bin" "$manager" install "$@"
 
-port=$("$node_bin" -e 'const p=process.argv[1];const fs=require("fs");const t=fs.readFileSync(p,"utf8");const m=/^NODE_PORT=(\d+)$/m.exec(t);process.stdout.write(m?m[1]:"3200")' "$root/config/listing-node.env" 2>/dev/null || echo 3200)
+bin_dir="\${OBZ_BIN_DIR:-$HOME/.local/bin}"
+wrapper="$bin_dir/obz-listing-node"
+if ! mkdir -p "$bin_dir"; then
+  cat >&2 <<MSG
+Could not create the command directory:
+  $bin_dir
+
+Set OBZ_BIN_DIR to a writable directory and run this installer again.
+MSG
+  exit 5
+fi
+if [ ! -d "$root" ]; then
+  echo "Install root is missing: $root" >&2
+  exit 5
+fi
+root_abs=$(CDPATH= cd -- "$root" && pwd)
+manager_abs="$here/app/dist/cli/listingNodeManage.js"
+node_abs=$(command -v "$node_bin" 2>/dev/null || true)
+if [ -z "$node_abs" ]; then
+  node_abs="$node_bin"
+fi
+case "$node_abs" in
+  /*) ;;
+  *) node_abs=$(CDPATH= cd -- "$(dirname -- "$node_abs")" && pwd)/$(basename -- "$node_abs") ;;
+esac
+quote_path() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+node_q=$(quote_path "$node_abs")
+manager_q=$(quote_path "$manager_abs")
+root_q=$(quote_path "$root_abs")
+wrapper_tmp="$wrapper.tmp.$$"
+{
+  printf '%s\\n' '#!/bin/sh'
+  printf '%s\\n' '# OmniBazaar listing node command - generated by install.sh.'
+  printf 'if [ "$#" -eq 0 ]; then\\n'
+  printf '  exec %s %s\\n' "$node_q" "$manager_q"
+  printf 'fi\\n'
+  printf 'command="$1"\\n'
+  printf 'shift\\n'
+  printf 'exec %s %s "$command" --root %s "$@"\\n' "$node_q" "$manager_q" "$root_q"
+} > "$wrapper_tmp"
+chmod 755 "$wrapper_tmp"
+mv "$wrapper_tmp" "$wrapper"
+
+"$node_bin" "$manager" start "$@"
+
+port=$("$node_bin" -e 'const p=process.argv[1];const fs=require("fs");const t=fs.readFileSync(p,"utf8");const m=/^NODE_PORT=(\\d+)$/m.exec(t);process.stdout.write(m?m[1]:"3200")' "$root/config/listing-node.env" 2>/dev/null || echo 3200)
+
+path_note="PATH already includes $bin_dir"
+case ":$PATH:" in
+  *":$bin_dir:"*) ;;
+  *) path_note="Add $bin_dir to your PATH in your shell profile:
+  export PATH=\\"$bin_dir:\\$PATH\\"" ;;
+esac
+
 cat <<MSG
 
 The node is running. Open your dashboard:
@@ -203,6 +284,22 @@ The node is running. Open your dashboard:
   http://127.0.0.1:$port/
 
 Register it from there — the network pays the gas, so there is nothing to buy.
+
+The obz-listing-node command is installed at:
+
+  $wrapper
+
+$path_note
+
+The command points at this extracted folder: $root_abs
+If you move the folder, run this install.sh again to update the command.
+
+Useful commands:
+  obz-listing-node status
+  obz-listing-node config
+  obz-listing-node restart
+  obz-listing-node dashboard
+  obz-listing-node verify --archive <the file you downloaded>
 
 This package checked its own files against the manifest it was built with. To also
 check that the download is the release published on the OmniCoin chain, run:
@@ -242,6 +339,8 @@ export function parseArgs(argv) {
     signCommand: undefined,
     uninstSignCommand: undefined,
     expectSignature: false,
+    manifestKeyFile: undefined,
+    manifestSignature: undefined,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
@@ -297,47 +396,32 @@ export function parseArgs(argv) {
       case "--verify-signature":
         options.expectSignature = true;
         break;
+      case "--manifest-key-file":
+        options.manifestKeyFile = value;
+        i += 1;
+        break;
+      case "--manifest-signature":
+        options.manifestSignature = value;
+        i += 1;
+        break;
       default:
         die(`Unknown option "${String(flag)}"`);
     }
   }
   if (options.validator === "") die("--validator <Validator dir> is required");
   if (options.out === "") die("--out <dir> is required");
-  if (options.version === "") die("--version <x.y.z> is required");
   return options;
 }
 
 /**
- * Copy the compiled node and install its production dependencies.
- *
- * `npm install --omit=dev` in the bundle directory rather than copying the checkout's
- * `node_modules`: the checkout is a workspace member whose dependencies are hoisted to
- * the monorepo root, so a copy is not a working tree.
+ * Stage the allow-listed runtime and install exact production dependencies.
  * @param input - Source and destination.
  * @param input.validator - Validator directory.
  * @param input.app - Destination `app/` directory.
  * @param input.version - Version to stamp into the bundle's package.json.
  */
 export function stageApp(input) {
-  const { validator, app, version } = input;
-  for (const part of ["dist", "config", "migrations", "scripts"]) {
-    const from = join(validator, part);
-    if (!existsSync(from)) die(`Validator has no ${part}/ — build it first (npm run build)`);
-    cpSync(from, join(app, part), { recursive: true });
-  }
-  writeFileSync(
-    join(app, "package.json"),
-    `${JSON.stringify(
-      { name: "omnibazaar-listing-node", private: true, version, dependencies: RUNTIME_DEPS },
-      null,
-      2,
-    )}\n`,
-    "utf8",
-  );
-  execFileSync("npm", ["install", "--omit=dev", "--no-audit", "--no-fund"], {
-    cwd: app,
-    stdio: "inherit",
-  });
+  stageRuntimeApp(input);
 }
 
 /**
@@ -345,13 +429,7 @@ export function stageApp(input) {
  * @param app - Destination `app/` directory.
  */
 export function assertAppComplete(app) {
-  const missing = REQUIRED_APP.filter((part) => !existsSync(join(app, part)));
-  if (missing.length > 0) {
-    die(
-      `The staged node is incomplete; refusing to build an installer that would fail on an operator's machine:\n` +
-        missing.map((part) => `  missing ${part}`).join("\n"),
-    );
-  }
+  assertRuntimeAppComplete(app);
 }
 
 /**
@@ -398,7 +476,8 @@ function verifySignature(file) {
 }
 
 /**
- * Everything in a directory, relative, sorted.
+ * Everything in a directory, relative, sorted. Symlinks to directories are skipped
+ * because they cannot be hashed as files (their target tree is walked separately).
  * @param root - Directory.
  * @param base - Directory the paths are relative to.
  * @returns Relative paths.
@@ -407,8 +486,20 @@ function walk(root, base = root) {
   const out = [];
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     const full = join(root, entry.name);
-    if (entry.isDirectory()) out.push(...walk(full, base));
-    else out.push(full.slice(base.length + 1));
+    if (entry.isDirectory()) {
+      out.push(...walk(full, base));
+    } else if (entry.isSymbolicLink()) {
+      let target;
+      try {
+        target = statSync(full);
+      } catch {
+        continue;
+      }
+      if (target.isDirectory()) continue;
+      out.push(full.slice(base.length + 1));
+    } else {
+      out.push(full.slice(base.length + 1));
+    }
   }
   return out.sort();
 }
@@ -425,68 +516,253 @@ function walk(root, base = root) {
  */
 function writeSums(root) {
   const lines = walk(root)
-    .filter((relative) => relative !== "SHA256SUMS")
-    .map((relative) => `${sha256(join(root, relative))}  ${relative}`);
+    .filter((relativePath) => relativePath !== "SHA256SUMS")
+    .map((relativePath) => `${sha256(join(root, relativePath))}  ${relativePath}`);
   writeFileSync(join(root, "SHA256SUMS"), `${lines.join("\n")}\n`, "utf8");
+}
+
+/**
+ * List archive entries.
+ * @param file - Archive path.
+ * @param kind - tar or zip.
+ * @returns Entry names.
+ */
+function archiveEntries(file, kind) {
+  const output =
+    kind === "zip"
+      ? execFileSync("unzip", ["-Z1", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+      : execFileSync("tar", ["tzf", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return output.split(/\r?\n/).filter(Boolean);
+}
+
+/**
+ * Refuse a Linux archive that does not contain the PostgreSQL server binaries/data.
+ * @param file - Built tar.gz.
+ */
+function assertLinuxArchive(file) {
+  const entries = archiveEntries(file, "tar");
+  const required = [
+    /^listing-node\/pgsql\/(?:.*\/)?initdb$/,
+    /^listing-node\/pgsql\/(?:.*\/)?pg_ctl$/,
+    /^listing-node\/pgsql\/(?:.*\/)?postgres$/,
+    /^listing-node\/pgsql\/(?:.*\/)?postgres\.bki$/,
+  ];
+  const missing = required.filter((pattern) => !entries.some((entry) => pattern.test(entry)));
+  if (missing.length > 0) {
+    die(
+      `The Linux archive ${basename(file)} is missing PostgreSQL server files ` +
+        `(${missing.map((pattern) => pattern.source).join(", ")})`,
+    );
+  }
+}
+
+/**
+ * Refuse a macOS archive that contains a pgsql directory.
+ * @param file - Built zip.
+ */
+function assertMacosArchive(file) {
+  const entries = archiveEntries(file, "zip");
+  const pgsqlEntry = entries.find((entry) => /^listing-node\/pgsql(?:\/|$)/.test(entry));
+  if (pgsqlEntry !== undefined) {
+    die(
+      `The macOS archive contains a pgsql directory (${pgsqlEntry}); macOS must not ship Linux database binaries`,
+    );
+  }
+}
+
+/**
+ * Refuse a package tree containing Linux ELF executables.
+ * @param root - Package tree.
+ */
+function assertNoElfFiles(root) {
+  const offenders = [];
+  const visit = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const full = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        visit(full);
+        continue;
+      }
+      if (entry.isSymbolicLink()) {
+        let target;
+        try {
+          target = statSync(full);
+        } catch {
+          continue;
+        }
+        if (target.isDirectory()) continue;
+      }
+      let fd;
+      try {
+        fd = openSync(full, "r");
+        const magic = Buffer.alloc(4);
+        const bytes = readSync(fd, magic, 0, 4, 0);
+        if (bytes === 4 && magic.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) {
+          offenders.push(relative(root, full));
+        }
+      } catch {
+        // Unreadable files are caught elsewhere; not an ELF claim.
+      } finally {
+        if (fd !== undefined) {
+          try {
+            closeSync(fd);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  };
+  visit(root);
+  if (offenders.length > 0) {
+    die(
+      `The macOS package contains Linux ELF binaries, so it was not built as a macOS-only package:\n` +
+        offenders.map((entry) => `  ${entry}`).join("\n"),
+    );
+  }
 }
 
 /**
  * Entry point.
  */
-function main() {
+async function main() {
   const options = parseArgs(process.argv.slice(2));
+  let version;
+  try {
+    version = resolveVersion({
+      explicit: options.version,
+      validator: options.validator,
+    });
+  } catch (error) {
+    die(error instanceof Error ? error.message : String(error));
+  }
+  options.version = version;
+
+  const targets = options.platforms;
+  const allowed = new Set(["linux", "macos", "windows"]);
+  const unknown = targets.filter((target) => !allowed.has(target));
+  if (unknown.length > 0) die(`Unknown platform "${unknown.join(", ")}"`);
+  if (targets.length === 0) die("--platforms needs at least one of linux, macos, windows");
+
   // A build that asked to be signed is expected to BE signed: the installer refuses to
   // run unless its signature is valid, and the release hash then describes signed bytes.
   const expectSignature =
     options.expectSignature || options.signCommand !== undefined;
   const work = join(options.out, "listing-node");
   rmSync(work, { recursive: true, force: true });
-  const app = join(work, "app");
-  mkdirSync(app, { recursive: true });
 
-  process.stderr.write("staging the node…\n");
-  stageApp({ validator: options.validator, app, version: options.version });
-  assertAppComplete(app);
-  writeFileSync(join(work, "install.sh"), installScript(), { encoding: "utf8", mode: 0o755 });
-
-  // The integrity manifest is written last, after every optional part (node runtime,
-  // pgsql, app dependencies) is in place, so it describes what is actually shipped.
-
-  if (options.nodeRuntime !== undefined) {
-    process.stderr.write("bundling the Node runtime…\n");
-    cpSync(options.nodeRuntime, join(work, "node"), { recursive: true });
-  }
-
+  const posixTargets = targets.filter((target) => target === "linux" || target === "macos");
   const artifacts = [];
-  const targets = options.platforms;
 
-  if (targets.includes("linux") || targets.includes("macos")) {
-    if (options.pgDir !== undefined && targets.includes("linux")) {
-      process.stderr.write("bundling PostgreSQL…\n");
-      for (const part of ["bin", "lib", "share"]) {
-        // A distribution that splits its layout (Debian: bin+lib under
-        // /usr/lib/postgresql/N, share under /usr/share/postgresql/N) is supported by
-        // naming the second root; initdb needs the dictionaries in share/ or it dies
-        // with "could not access file $libdir/dict_snowball".
-        const from =
-          part === "share" && options.pgShareDir !== undefined
-            ? options.pgShareDir
-            : join(options.pgDir, part);
-        if (!existsSync(from)) {
-          die(`no PostgreSQL ${part}/ at ${from} — bundle bin, lib AND share (use --pg-share-dir for a split layout)`);
-        }
-        cpSync(from, join(work, "pgsql", part), { recursive: true });
-      }
-    } else {
-      // Stated in the artefact list so the download page can say it too.
-      process.stderr.write(
-        "no --pg-dir: the Linux/macOS package expects PostgreSQL 14+ on the machine (documented in install.sh)\n",
+  if (posixTargets.length > 0) {
+    try {
+      validateRuntimeSources(options.validator);
+    } catch (error) {
+      die(error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (posixTargets.includes("linux")) {
+    if (options.pgDir === undefined || options.pgDir === "") {
+      die(
+        "The Linux archive must bundle PostgreSQL server binaries: pass --pg-dir <PostgreSQL server distribution> (the same directory as OBZ_PG_DIR in the release environment)",
       );
     }
+    process.stderr.write("validating PostgreSQL server distribution…\n");
+    try {
+      validatePostgresDistribution(options.pgDir, options.pgShareDir);
+    } catch (error) {
+      die(error instanceof Error ? error.message : String(error));
+    }
+  }
 
-    for (const platform of targets.filter((p) => p === "linux" || p === "macos")) {
-      // Written here, after pgsql/ and node/ are staged, so the manifest covers every
-      // file the archive actually contains.
+  if (posixTargets.length > 0) {
+    const app = join(work, "app");
+    mkdirSync(app, { recursive: true });
+
+    process.stderr.write("staging the node…\n");
+    try {
+      stageApp({ validator: options.validator, app, version });
+    } catch (error) {
+      die(error instanceof Error ? error.message : String(error));
+    }
+    try {
+      assertAppComplete(app);
+    } catch (error) {
+      die(error instanceof Error ? error.message : String(error));
+    }
+    writeFileSync(join(work, "install.sh"), installScript(), { encoding: "utf8", mode: 0o755 });
+
+    // The integrity manifest is written per platform, after every optional part (node
+    // runtime, pgsql, app dependencies) is in place, so it describes what is shipped.
+    if (options.nodeRuntime !== undefined) {
+      process.stderr.write("bundling the Node runtime…\n");
+      cpSync(options.nodeRuntime, join(work, "node"), {
+        recursive: true,
+        dereference: false,
+        verbatimSymlinks: true,
+        preserveTimestamps: true,
+      });
+    }
+
+    for (const platform of posixTargets) {
+      if (platform === "linux") {
+        process.stderr.write("bundling PostgreSQL…\n");
+        rmSync(join(work, "pgsql"), { recursive: true, force: true });
+        cpSync(options.pgDir, join(work, "pgsql"), {
+          recursive: true,
+          dereference: false,
+          verbatimSymlinks: true,
+          preserveTimestamps: true,
+        });
+        if (
+          options.pgShareDir !== undefined &&
+          !existsSync(join(work, "pgsql", "share", "postgres.bki"))
+        ) {
+          cpSync(options.pgShareDir, join(work, "pgsql", "share"), {
+            recursive: true,
+            dereference: false,
+            verbatimSymlinks: true,
+            preserveTimestamps: true,
+          });
+        }
+        // A clean Linux image does not carry libpq/libicu/libssl/PAM etc. Copy the
+        // server binaries' non-glibc shared-library dependencies into the package
+        // and, for Debian-style layouts, wrap the three server entry points so they
+        // find those libraries on any machine.
+        process.stderr.write("bundling PostgreSQL shared libraries…\n");
+        try {
+          const stagedPg = join(work, "pgsql");
+          const layout = normalizePostgresLayout(stagedPg, options.pgDir);
+          const bundled = makePostgresSelfContained(stagedPg);
+          if (bundled.copied.length === 0 && !bundled.wrapped) {
+            process.stderr.write(
+              "warning: PostgreSQL distribution linked no shared libraries; assuming it is static\n",
+            );
+          }
+          // Validate the staged launcher/binaries execute from the staged tree before
+          // archiving: a broken share relocation must fail the build, not the operator.
+          const stagedInitdb = join(stagedPg, "bin", "initdb");
+          const versionCheck = execFileSync(stagedInitdb, ["--version"], {
+            encoding: "utf8",
+            timeout: 30_000,
+          });
+          if (!/PostgreSQL/i.test(versionCheck)) {
+            throw new Error(
+              `staged initdb did not identify PostgreSQL: ${versionCheck.trim()}`,
+            );
+          }
+          process.stderr.write(
+            `PostgreSQL layout ${layout.layout}; ${String(bundled.copied.length)} bundled librar${bundled.copied.length === 1 ? "y" : "ies"}\n`,
+          );
+        } catch (error) {
+          die(error instanceof Error ? error.message : String(error));
+        }
+      } else {
+        // macOS requires an external PostgreSQL server; never ship Linux binaries.
+        rmSync(join(work, "pgsql"), { recursive: true, force: true });
+        assertNoElfFiles(work);
+      }
+
       writeSums(work);
       // macOS ships as .zip because notarytool accepts .dmg/.pkg/.zip and a bare
       // .tar.gz cannot be notarized at all. Linux stays .tar.gz.
@@ -496,18 +772,17 @@ function main() {
       const suffix = platform === "macos" ? ".zip" : ".tar.gz";
       const name =
         platform === "macos"
-          ? `omnibazaar-listing-node-${options.version}-macos.zip`
-          : `omnibazaar-listing-node-${options.version}-linux-${process.arch}.tar.gz`;
+          ? `omnibazaar-listing-node-${version}-macos.zip`
+          : `omnibazaar-listing-node-${version}-linux-${process.arch}.tar.gz`;
       const file = join(options.out, name);
-      // The Windows installer is a directory copy with its own shortcuts; the other
-      // two are this archive plus install.sh, so the tree is identical apart from
-      // the optional pgsql/ and node/ directories.
       if (platform === "macos") {
         // `-y` keeps the symlinks Node and PostgreSQL rely on; `-r` is not used on
         // purpose, so the payload stays a plain directory an operator can inspect.
         execFileSync("zip", ["-qry", file, "listing-node"], { cwd: options.out });
+        assertMacosArchive(file);
       } else {
         execFileSync("tar", ["czf", file, "-C", options.out, "listing-node"]);
+        assertLinuxArchive(file);
       }
       artifacts.push({
         platform,
@@ -523,7 +798,7 @@ function main() {
     const bundle = join(HERE, "..", "listing-node-windows", "build-bundle.mjs");
     if (!existsSync(bundle)) die(`no build-bundle.mjs at ${bundle}`);
     const bundleOut = join(options.out, "windows-bundle");
-    const args = [bundle, "--validator", options.validator, "--out", bundleOut];
+    const args = [bundle, "--validator", options.validator, "--out", bundleOut, "--version", version];
     // The Windows bundle takes its two third-party inputs as paths or, failing that,
     // from these variables — reused rather than reinvented, so the release step and a
     // hand-run bundle cannot disagree about which zip is meant.
@@ -537,11 +812,11 @@ function main() {
         ...(options.pgWinZip === undefined ? {} : { PG_WINDOWS_ZIP: options.pgWinZip }),
       },
     });
-    const installer = join(options.out, `omnibazaar-listing-node-${options.version}-win-x64-setup.exe`);
+    const installer = join(options.out, `omnibazaar-listing-node-${version}-win-x64-setup.exe`);
     execFileSync(
       "makensis",
       [
-        `-DVERSION=${options.version}`,
+        `-DVERSION=${version}`,
         `-DOUTDIR=${options.out}`,
         `-DSRCDIR=${bundleOut}`,
         ...(options.uninstSignCommand === undefined
@@ -572,12 +847,45 @@ function main() {
   }
 
   // The manifest the release step attests. Written here, next to the artefacts, so a
-  // hash can never describe a file this run did not produce.
-  writeFileSync(
-    join(options.out, "listing-node-artifacts.json"),
-    `${JSON.stringify({ version: options.version, artifacts }, null, 2)}\n`,
-    "utf8",
-  );
+  // hash can never describe a file this run did not produce. The per-platform manifest
+  // is what macOS/Windows verify against; its detached EIP-191 signature must be made
+  // by the on-chain publisher account (production key lives on the founder laptop; a
+  // test build can pass a local key file). No key is embedded or generated here.
+  const manifestPath = join(options.out, "listing-node-artifacts.json");
+  const manifestText = `${JSON.stringify({ version, artifacts }, null, 2)}\n`;
+  writeFileSync(manifestPath, manifestText, "utf8");
+  let manifestSignature = options.manifestSignature;
+  if (manifestSignature === undefined && options.manifestKeyFile !== undefined) {
+    try {
+      const key = readFileSync(options.manifestKeyFile, "utf8").trim();
+      if (!/^(0x)?[0-9a-fA-F]{64}$/.test(key)) {
+        throw new Error(
+          `--manifest-key-file ${options.manifestKeyFile} does not contain a 32-byte hex private key`,
+        );
+      }
+      const wallet = new Wallet(key.startsWith("0x") ? key : `0x${key}`);
+      manifestSignature = await wallet.signMessage(manifestText);
+    } catch (error) {
+      die(
+        `Could not sign the platform artifact manifest: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  if (manifestSignature !== undefined) {
+    if (!/^0x[0-9a-fA-F]{130}$/.test(manifestSignature.trim())) {
+      die("--manifest-signature must be a hex EIP-191 signature");
+    }
+    writeFileSync(
+      `${manifestPath}.sig`,
+      `${manifestSignature.trim()}\n`,
+      "utf8",
+    );
+  } else {
+    process.stderr.write(
+      "warning: listing-node-artifacts.json has no .sig; macOS/Windows chain-anchored verification will fail closed until\n" +
+        "         the publisher signs it (pass --manifest-key-file on the publisher machine or --manifest-signature).\n",
+    );
+  }
   process.stderr.write(
     `\n${artifacts.length} artifact(s):\n` +
       artifacts
@@ -585,9 +893,11 @@ function main() {
         .join("\n") +
       "\n",
   );
-  process.stdout.write(JSON.stringify({ version: options.version, artifacts }));
+  process.stdout.write(JSON.stringify({ version, artifacts }));
 }
 
 if (process.argv[1] !== undefined && basename(process.argv[1]) === "build-artifacts.mjs") {
-  main();
+  main().catch((error) => {
+    die(error instanceof Error ? error.message : String(error));
+  });
 }

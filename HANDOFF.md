@@ -63,6 +63,15 @@ Release scripts are repointed to mainnet (chain 88008).
   Gateway Validator) with full requirements + warnings + `useNodeEligibility` gate
   (KYC3/1M-stake/50 for gateway, 25 for listing) + attestation checkbox. Binaries are
   marked **coming-soon**; the gated **curl one-liner is the working install path**.
+- **Listing-node release state (2026-12-28):** release 1.0.22 is published and its
+  Windows installer is signed by Omni Administration Ltd (Certum; verified with
+  `osslsigncode`). The 1.0.22 Linux/macOS archives are **not installable** (they contain
+  only PostgreSQL client tools; `/qual` P0-4) and were not overwritten. All Phase 0 and
+  Phase 1 `/qual` fixes are implemented and tested; next release must be rebuilt with
+  the fixed packaging (Linux bundles a self-contained PostgreSQL server; macOS ships no
+  `pgsql`) and published only after founder authorization. `Installers/listing-node/
+  build-artifacts.mjs` now requires `--pg-dir` (a PostgreSQL server distribution) for
+  Linux and a release build requires `OBZ_PG_DIR` in the release environment.
 - **Registry re-keyed on mainnet** (old was compromised-deployer-owned) → new address
   above; rotated across Coin/Validator/Wallet/Mobile/WebApp/Installers + committed/pushed.
 - **First on-chain release PUBLISHED:** `validator` v1.0.0 (tx `0x9aaccff4…`, block 499331)

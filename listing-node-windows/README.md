@@ -35,14 +35,16 @@ behaviour a database inside a user profile implies.
 
 ## What the operator gets, and what they can change
 
-The Start Menu folder opens the operator console at **http://127.0.0.1:3200/**. It
-answers on loopback only and refuses any request whose `Host` header names something
-else, so a web page the operator visits cannot read it. It shows the node's address,
-how many listings the replica holds, when it last synced, the jobs that are running and
-the log, and it carries the four settings an operator may change — gateway, port,
-discovery scope and region — with the exact sentence to follow to make a change take
-effect. Every other key in `listing-node.env` is refused: the node's key, its address
-and its database address are identity, not preferences.
+The Start Menu folder opens the operator console at **http://127.0.0.1:3200/**. Every
+console route requires both a loopback TCP peer and a non-empty loopback `Host` header,
+so a remote caller sending `Host: 127.0.0.1` (even when `NODE_BIND` is set to a
+non-loopback address) receives 403; writes also require same-origin JSON. It shows the
+node's address, how many listings the replica holds (or an explicit
+database-unavailable error), when it last synced, the jobs that are running and the
+log, and it carries the four settings an operator may change — gateway, port, discovery
+scope and region — with the exact sentence to follow to make a change take effect.
+Every other key in `listing-node.env` is refused: the node's key, its address and its
+database address are identity, not preferences.
 
 The terminal equivalent is the same code:
 
@@ -61,18 +63,22 @@ from anywhere else, which is why it is stated twice: on the row and above the ta
 ```
 NODE_WINDOWS_ZIP=node-v20.18.0-win-x64.zip \
 PG_WINDOWS_ZIP=postgresql-16.4-1-windows-x64-binaries.zip \
-  node build-bundle.mjs --validator ../../Validator --out ./out
+  node build-bundle.mjs --validator ../../Validator --out ./out --version 1.0.22
 ```
 
-Or, with both already extracted: `--node-runtime <dir> --pg-dir <dir>`. Then:
+Or, with both already extracted: `--node-runtime <dir> --pg-dir <dir>`. `--version` is
+normalized (an optional `v` or `listing-node-v` prefix is stripped) and is written to
+`app/package.json`, the artifact filename and the NSIS `-DVERSION` value. Then:
 
 ```
-mkdir -p dist && makensis -DVERSION=1.0.11 omnibazaar-listing-node.nsi
+mkdir -p dist && makensis -DVERSION=1.0.22 omnibazaar-listing-node.nsi
 ```
 
-Yields `dist/omnibazaar-listing-node-1.0.11-win-x64-setup.exe` (52 MB, 2025-11-01).
-`dist/` and `out/` are gitignored: a build output must never look like a source change. The
-nine-digit per-file manifest is inside the bundle as `bundle-manifest.json`.
+Release 1.0.22 yields `dist/omnibazaar-listing-node-1.0.22-win-x64-setup.exe`
+(54,183,784 bytes, built 2026-12-28). `build-artifacts.mjs` normally invokes
+`build-bundle.mjs` and `makensis` for you with one version argument.
+`dist/` and `out/` are gitignored: a build output must never look like a source change.
+The nine-digit per-file manifest is inside the bundle as `bundle-manifest.json`.
 
 `tools.lock.json` pins the two third-party inputs (Node and PostgreSQL for Windows)
 by URL and SHA-256, so a rebuild is reproducible and a changed upstream artifact is
@@ -135,7 +141,11 @@ These cannot be proven anywhere else, and P4's exit criteria name them:
 - logon autostart through the Startup folder;
 - uninstall keeping data, and the `--purge` path deleting it;
 - clean Windows 10 22H2 and Windows 11 images, install → list an item → see it in
-  search → buy from a second machine → uninstall.
+  search → buy from a second machine → uninstall;
+- the node-written PID after `start` (numeric PID on disk, `status` shows it, `stop`
+  stops the node before PostgreSQL, `restart` produces a new PID, uninstall leaves no
+  running node). The manager never writes a launcher PID on Windows (fixed 2026-12-28);
+  this VM proof is still unverified until a Windows VM runs it.
 
 ## Signing
 
@@ -191,8 +201,16 @@ reports the signature as good and the timestamp as failed, which looks like succ
   unless its own Authenticode signature is valid and issued to Omni — the entire payload
   is inside that executable, so one valid signature covers every file it writes.
 
-Until the certificate is issued, the published installer is unsigned and SmartScreen
-shows "Windows protected your PC"; that prompt is the honest current state.
+Release 1.0.22 is published with a signed installer. The signer is `Omni
+Administration Ltd` (Certum Code Signing 2021 CA, valid 2026-11-15 to 2027-11-15);
+`osslsigncode verify` with the CA and TSA files reports both `verification: ok` lines.
+The on-chain `UpdateRegistry` record for `listing-node` carries one `binaryHash` (the
+Linux archive), and the 1.0.22 `listing-node-artifacts.json` has no signed per-platform
+signature. Therefore `obz-listing-node verify --archive` on the Windows installer
+reports that it cannot verify this platform against the chain and does **not** compare
+it with the Linux hash; check Authenticode separately with `osslsigncode` (or Windows
+`Get-AuthenticodeSignature`). A future release that publishes a signed per-platform
+manifest enables chain-anchored `verify --archive` for Windows and macOS.
 
 ## Where the signing material lives (2026-11-15, verified)
 
@@ -209,5 +227,5 @@ shows "Windows protected your PC"; that prompt is the honest current state.
 
 🛑 **Version rule:** an installer's hash must describe *signed* bytes, so the signature goes in
 between `makensis` and the hash (`publish-build.mjs` does this and runs `--verify-signature`).
-The first release that can carry a signed Windows installer is **1.0.16** — 1.0.14 shipped
-unsigned and `listing-node` 1.0.15 was never built.
+The certificate was issued 2026-11-15; release 1.0.22 is signed and published. Release
+1.0.14 shipped unsigned and `listing-node` 1.0.15 was never built.

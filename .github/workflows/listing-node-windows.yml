@@ -121,7 +121,11 @@ jobs:
           set -euo pipefail
           version="${VERSION#listing-node-v}"
           version="${version#v}"
-          node -e '
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Version must resolve to numeric x.y.z after stripping listing-node-v/v: got '$VERSION' -> '$version'" >&2
+            exit 2
+          fi
+          VERSION="$version" node -e '
             const fs = require("fs");
             const p = "Validator/package.json";
             const pkg = JSON.parse(fs.readFileSync(p, "utf8"));

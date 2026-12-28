@@ -15,14 +15,14 @@
  *   1. **`config/listing-node-surface.json`** is read at boot by the node
  *      (`join(__dirname, "..", "config", …)`). A bundle without `config/` installs
  *      cleanly and then every start fails with `ENOENT … listing-node-surface.json`.
- *   2. **PostgreSQL needs `bin`, `lib` AND `share`.** Staging only `bin/` makes
- *      `initdb` die with `could not access file "$libdir/dict_snowball"`, because
- *      the text-search dictionaries are data files, not binaries.
+ *   2. **PostgreSQL needs `bin`, `lib` AND `share`, including the server binaries.**
+ *      Staging only `bin/` makes `initdb` die with `could not access file
+ *      "$libdir/dict_snowball"`; a client-only directory lacks `postgres.exe`.
  *
  * Usage:
  *   NODE_WINDOWS_ZIP=node-v20.18.0-win-x64.zip \
  *   PG_WINDOWS_ZIP=postgresql-16.4-1-windows-x64-binaries.zip \
- *     node build-bundle.mjs --validator ../../Validator --out ./out
+ *     node build-bundle.mjs --validator ../../Validator --out ./out --version 1.0.22
  *
  * Give it extracted directories with `--node-runtime <dir>` / `--pg-dir <dir>`
  * instead of zips to skip extraction (which is what CI does with a cached runtime).
@@ -44,16 +44,26 @@ import {
 } from "node:fs";
 import { join, relative } from "node:path";
 
+import {
+  resolveVersion,
+  stageRuntimeApp,
+  validateWindowsPostgresDistribution,
+} from "../listing-node/runtime-manifest.mjs";
+
 /** Files and directories every bundle must contain, checked after staging. */
 const REQUIRED = [
   "app/node.exe",
   "app/dist/listing-node.js",
   "app/dist/cli/listingNodeManage.js",
+  "app/dist/api/ListingNodeConsole.js",
   "app/config/listing-node-surface.json",
   "app/migrations/listing-node/001_listings.sql",
   "app/migrations/listing-node/002_node_state.sql",
+  "app/package.json",
+  "app/package-lock.json",
   "pgsql/bin/initdb.exe",
   "pgsql/bin/pg_ctl.exe",
+  "pgsql/bin/postgres.exe",
   "pgsql/lib",
   "pgsql/share",
   "obz-listing-node.cmd",
@@ -65,7 +75,13 @@ const REQUIRED = [
  * @returns Options.
  */
 function parseArgs(argv) {
-  const options = { validator: "../../Validator", out: "./out", nodeRuntime: "", pgDir: "" };
+  const options = {
+    validator: "../../Validator",
+    out: "./out",
+    version: "",
+    nodeRuntime: "",
+    pgDir: "",
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     const value = argv[index + 1];
@@ -74,6 +90,9 @@ function parseArgs(argv) {
       index += 1;
     } else if (flag === "--out" && value !== undefined) {
       options.out = value;
+      index += 1;
+    } else if (flag === "--version" && value !== undefined) {
+      options.version = value;
       index += 1;
     } else if (flag === "--node-runtime" && value !== undefined) {
       options.nodeRuntime = value;
@@ -166,76 +185,19 @@ function findPgsql(root) {
 }
 
 /**
- * Copy the pieces of the Validator build the node needs at runtime.
+ * Copy the allow-listed runtime of the node into `app/` and install exact deps.
  * @param validator - Path to the Validator checkout.
  * @param into - Bundle directory.
+ * @param version - Normalized package version.
  */
-function stageValidator(validator, into) {
+function stageValidator(validator, into, version) {
   // Preconditions are the point of this script: a missing `dist/` means the build
   // never ran, and a bundle that skips it fails on the operator's machine instead.
   if (!existsSync(join(validator, "dist", "listing-node.js"))) {
     throw new Error(`${validator}/dist/listing-node.js is missing — run "npm run build" in Validator first`);
   }
   const app = join(into, "app");
-  mkdirSync(app, { recursive: true });
-  cpSync(join(validator, "dist"), join(app, "dist"), { recursive: true });
-  cpSync(join(validator, "config"), join(app, "config"), { recursive: true });
-  cpSync(join(validator, "migrations"), join(app, "migrations"), { recursive: true });
-
-  writeFileSync(
-    join(app, "package.json"),
-    `${JSON.stringify(
-      {
-        name: "omnibazaar-listing-node",
-        private: true,
-        version: readVersion(validator),
-        description: "OmniBazaar listing node",
-      },
-      null,
-      2,
-    )}\n`,
-    "utf8",
-  );
-}
-
-/**
- * Read the Validator's version, so the bundle and the release agree.
- * @param validator - Path to the Validator checkout.
- * @returns The version string.
- */
-function readVersion(validator) {
-  const parsed = JSON.parse(readFileSync(join(validator, "package.json"), "utf8"));
-  return typeof parsed.version === "string" ? parsed.version : "0.0.0";
-}
-
-/**
- * Install the node's production dependencies into the bundle.
- *
- * This is deliberately `npm install --omit=dev` in the bundle directory rather than
- * a copy of the checkout's `node_modules`: the checkout is a workspace member whose
- * dependencies are hoisted to the monorepo root, so a copy is not a working tree.
- * @param into - Bundle directory.
- */
-function installProductionDeps(into) {
-  const app = join(into, "app");
-  writeFileSync(
-    join(app, "package.json"),
-    `${JSON.stringify(
-      {
-        name: "omnibazaar-listing-node",
-        private: true,
-        version: JSON.parse(readFileSync(join(app, "package.json"), "utf8")).version,
-        dependencies: { ethers: "^6.13.0", express: "^4.19.2", pg: "^8.11.5", winston: "^3.11.0" },
-      },
-      null,
-      2,
-    )}\n`,
-    "utf8",
-  );
-  execFileSync("npm", ["install", "--omit=dev", "--no-audit", "--no-fund"], {
-    cwd: app,
-    stdio: "inherit",
-  });
+  stageRuntimeApp({ validator, app, version });
 }
 
 /**
@@ -298,6 +260,10 @@ function verifyRequired(into) {
 /** Entry point. */
 function main() {
   const options = parseArgs(process.argv.slice(2));
+  const version = resolveVersion({
+    explicit: options.version,
+    validator: options.validator,
+  });
   const out = options.out;
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
@@ -326,6 +292,7 @@ function main() {
       "No Windows PostgreSQL distribution. Pass --pg-dir <pgsql> or set PG_WINDOWS_ZIP to the EDB win-x64 binaries zip.",
     );
   }
+  validateWindowsPostgresDistribution(pgDir);
 
   // node.exe is copied next to the program, and the whole Node distribution's DLLs
   // with it: a lone node.exe fails on Windows with a missing-library dialog.
@@ -334,11 +301,11 @@ function main() {
     cpSync(join(nodeRuntime, name), join(out, "app", name), { recursive: true });
   }
   // The runtime's bundled npm is not needed by the node; dropping it keeps the
-  // installer small and the bundle's dependency surface auditable.
-  rmSync(join(out, "app", "node_modules", "npm"), { recursive: true, force: true });
+  // installer small and the bundle's dependency surface auditable. `npm ci` in
+  // stageRuntimeApp manages app/node_modules itself.
+  rmSync(join(out, "app", "node_modules"), { recursive: true, force: true });
 
-  stageValidator(options.validator, out);
-  installProductionDeps(out);
+  stageValidator(options.validator, out, version);
   writeWrapper(out);
 
   // PostgreSQL sits beside the program, at the path the manager expects for
