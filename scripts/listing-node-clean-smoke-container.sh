@@ -13,9 +13,10 @@ chown -R nodeuser:nodeuser /home/nodeuser/extract
 su -s /bin/bash nodeuser -c '
   set -euo pipefail
   export HOME=/home/nodeuser
-  export PATH=/usr/local/bin:$HOME/.local/bin:$PATH
+  export PATH=/usr/local/bin:$HOME/custom-bin:$PATH
   export OBZ_NODE=/usr/local/bin/node
-  export OBZ_BIN_DIR=/home/nodeuser/.local/bin
+  export OBZ_BIN_DIR=/home/nodeuser/custom-bin
+  export OBZ_ROOT="$HOME/extract/listing-node/"
   export AVALANCHE_RPC_URL=http://127.0.0.1:1
   export GATEWAY_URL=http://127.0.0.1:1
   cd "$HOME/extract/listing-node"
@@ -29,6 +30,7 @@ su -s /bin/bash nodeuser -c '
   test "$(stat -c %a "$ROOT/logs")" = "700"
   test "$(stat -c %a "$ROOT/config/listing-node.env")" = "600"
   test "$(stat -c %a "$ROOT/config/postgres-admin.pw")" = "600"
+  grep -qx "OBZ_WRAPPER_PATH=$HOME/custom-bin/obz-listing-node" "$ROOT/config/listing-node.env"
   ! grep -q "^PGPASSWORD=" "$ROOT/config/listing-node.env"
   ADMIN_PW="$(cat "$ROOT/config/postgres-admin.pw")"
   ! grep -qF "$ADMIN_PW" "$ROOT/config/listing-node.env"
@@ -55,8 +57,9 @@ su -s /bin/bash nodeuser -c '
   "
   obz-listing-node stop >/dev/null
   ! /usr/local/bin/node -e "fetch(\"http://127.0.0.1:${PORT}/health\").then(() => process.exit(0)).catch(() => process.exit(1))" 2>/dev/null
+  unset OBZ_BIN_DIR
   obz-listing-node uninstall >/dev/null
-  test ! -e "$HOME/.local/bin/obz-listing-node"
+  test ! -e "$HOME/custom-bin/obz-listing-node"
   test -f "$ROOT/config/listing-node.env"
   test -f "$ROOT/config/postgres-admin.pw"
   test -d "$ROOT/data"

@@ -193,7 +193,12 @@ if [ -z "\${OBZ_DB_URL:-}" ] && [ -f "$root/config/listing-node.env" ]; then
   fi
 fi
 
-set -- --root "$root" --pg-port "\${OBZ_PG_PORT:-55432}"
+if [ ! -d "$root" ]; then
+  echo "Install root is missing: $root" >&2
+  exit 5
+fi
+root_abs=$(CDPATH= cd -- "$root" && pwd)
+set -- --root "$root_abs" --pg-port "\${OBZ_PG_PORT:-55432}"
 if [ -n "\${OBZ_DB_URL:-}" ]; then
   set -- "$@" --db-url "$OBZ_DB_URL"
 elif [ "$EXISTING_EXTERNAL_DB" = "1" ]; then
@@ -235,13 +240,10 @@ MSG
   exit 2
 fi
 
-# Install the node, then install the obz-listing-node command, then start the node: an
-# installer that leaves a program installed but not running is the installer this
-# project replaced. Both install and start are the manager's.
-"$node_bin" "$manager" install "$@"
-
+# Write the obz-listing-node command, then install the node, then start it: writing the
+# wrapper before the manager records its path guarantees that a failed bin directory or
+# wrapper write never leaves OBZ_WRAPPER_PATH pointing at a file that does not exist.
 bin_dir="\${OBZ_BIN_DIR:-$HOME/.local/bin}"
-wrapper="$bin_dir/obz-listing-node"
 if ! mkdir -p "$bin_dir"; then
   cat >&2 <<MSG
 Could not create the command directory:
@@ -251,11 +253,8 @@ Set OBZ_BIN_DIR to a writable directory and run this installer again.
 MSG
   exit 5
 fi
-if [ ! -d "$root" ]; then
-  echo "Install root is missing: $root" >&2
-  exit 5
-fi
-root_abs=$(CDPATH= cd -- "$root" && pwd)
+bin_dir=$(CDPATH= cd -- "$bin_dir" && pwd)
+wrapper="$bin_dir/obz-listing-node"
 manager_abs="$here/app/dist/cli/listingNodeManage.js"
 node_abs=$(command -v "$node_bin" 2>/dev/null || true)
 if [ -z "$node_abs" ]; then
@@ -284,6 +283,8 @@ wrapper_tmp="$wrapper.tmp.$$"
 } > "$wrapper_tmp"
 chmod 755 "$wrapper_tmp"
 mv "$wrapper_tmp" "$wrapper"
+
+"$node_bin" "$manager" install "$@" --wrapper-path "$wrapper"
 
 "$node_bin" "$manager" start "$@"
 

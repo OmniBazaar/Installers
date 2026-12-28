@@ -567,6 +567,7 @@ describe("the install script inside the archive", () => {
     const source = readFileSync(SCRIPT, "utf8");
     expect(source).toContain('bin_dir="\\${OBZ_BIN_DIR:-$HOME/.local/bin}"');
     expect(source).toContain('wrapper="$bin_dir/obz-listing-node"');
+    expect(source).toContain('--wrapper-path "$wrapper"');
     expect(source).toContain("--root %s");
     expect(source).toContain("The obz-listing-node command is installed at:");
     expect(source).toContain("to your PATH");
