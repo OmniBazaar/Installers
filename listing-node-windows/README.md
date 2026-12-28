@@ -76,7 +76,12 @@ mkdir -p dist && makensis -DVERSION=1.0.22 omnibazaar-listing-node.nsi
 
 Release 1.0.22 yields `dist/omnibazaar-listing-node-1.0.22-win-x64-setup.exe`
 (54,183,784 bytes, built 2026-12-28). `build-artifacts.mjs` normally invokes
-`build-bundle.mjs` and `makensis` for you with one version argument.
+`build-bundle.mjs` and `makensis` for you with one version argument. It writes
+`listing-node-artifacts.json` beside the artifacts; on the publisher's machine pass
+`--manifest-key-file <0600 key file>` (or `--manifest-signature <hex>`) to also write
+`listing-node-artifacts.json.sig` — the EIP-191 signature over the exact manifest text
+that `verify --archive` checks against the on-chain publisher for macOS/Windows. No
+production key exists on the build host; an unsigned build warns and fails closed.
 `dist/` and `out/` are gitignored: a build output must never look like a source change.
 The nine-digit per-file manifest is inside the bundle as `bundle-manifest.json`.
 
