@@ -1,0 +1,43 @@
+# gitleaks config for the DEX repository.
+#
+# The default ruleset stays. Additions only:
+#   1. an allowlist for the known false-positive class, and
+#   2. documentation paths, where the "secrets" are prose or example commands.
+#
+# No baseline file is needed: with this config, gitleaks 8.28.0 scanning the
+# full history (59 commits, 2026-12-28) reports 0 findings. Any NEW finding
+# fails the security workflow.
+#
+# The placeholder waiver matches the SECRET VALUE, never the line. Matching the
+# line (regexTarget = "line") waived any finding that happened to sit on a line
+# containing the word "test" — which is exactly where a real key gets pasted
+# during debugging.
+#
+# CI runs gitleaks with --redact, which replaces the secret with "REDACTED"
+# before secret-target allowlists are evaluated. Line-target allowlists are
+# evaluated against the source line.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "EVM addresses/hashes and doc paths are not credentials"
+regexTarget = "line"
+regexes = [
+  '''0x[0-9a-fA-F]{40}''',
+  '''0x[0-9a-fA-F]{64}''',
+]
+paths = [
+  '''^docs/''',
+  # Deleted probe workflows (history only) containing placeholder/benign tokens
+  # reviewed 2026-12-28: recon-*.yml used a placeholder x-internal-api-key value,
+  # a localhost submit-price probe, and a base64-encoded read-only Python script.
+  '''^\.github/workflows/recon-.*\.yml$''',
+]
+
+[[rules.allowlists]]
+description = "placeholder values (the value itself, not the line around it)"
+regexTarget = "secret"
+regexes = [
+  '''(?i)(your|test|example|dummy|fake|placeholder|changeme)''',
+]

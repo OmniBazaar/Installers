@@ -1,0 +1,20 @@
+# Dependabot configuration for the Installers repository.
+#
+# Mirrors the root OmniBazaar Monorepo convention: the dependency graph and
+# Dependabot alerts stay ON, but automated version-update pull requests are
+# disabled (open-pull-requests-limit: 0). This repository does not track a lockfile today; automated
+# version-update pull requests stay disabled while the F-03 lockfile policy is
+# pending, and the dependency graph alerts stay on.
+
+version: 2
+
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:30"
+      timezone: "UTC"
+    # Disabled on purpose — see the header.
+    open-pull-requests-limit: 0
