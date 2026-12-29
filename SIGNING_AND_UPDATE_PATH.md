@@ -455,9 +455,10 @@ artifact rather than a change of shape.
 
 ### Two decisions inside this
 
-- **Should `listing-node` become its own `UpdateRegistry` component?** Today its artifacts
-  ride the `service-node` component. A separate component makes "the latest node version"
-  unambiguous and keeps the gateway payload's version independent. Recommended.
+- **Should `listing-node` become its own `UpdateRegistry` component?** (Resolved 2026-12-13,
+  completed 2026-12-29.) Its artifacts no longer ride the old `service-node` component.
+  `listing-node` is the sole tier-2 component; `service-node` is retired (older name for the
+  same role) and is never built or published again.
 - **Where does the latest-version read live?** A gateway endpoint mirroring the registry,
   so a node behind carrier-grade NAT never needs a chain RPC for the check — but the value
   is only trusted when it matches the on-chain hash. Recommended.

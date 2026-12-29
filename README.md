@@ -8,18 +8,19 @@ operator chooses between**. They are not the same kind of machine:
   part in consensus, the oracle and global indexing. Packaged as `.deb`/`.rpm` +
   a `curl | bash` bootstrap that wraps `install-gateway-validator.sh`.
   → [`gateway-linux/`](gateway-linux/README.md)
-- **Service Node** (tier 2; also called the "listing node" — one role, two names)
-  — laptop-class, anyone-runs, LOCAL P2P listings + local storage only. No
-  avalanchego, no stake, no KYC-3, no consensus, and it never holds user funds.
-  The RWA / Yield / Predictions / NFT / DEX verticals are gateway-validator
-  surfaces, canonical on `app.omnibazaar.com`. Two packaging paths for this tier:
-  - a cross-platform **Electron desktop app** (tray UI, onboarding, bundled
-    deps; silent WSL2 + YugabyteDB on Windows) → [`service-desktop/`](service-desktop/README.md)
-  - a **headless Linux package** wrapping `install-service-node.sh`
-    → [`service-linux/`](service-linux/README.md)
+- **Listing Node** (tier 2 — **the only tier-2 component**; "service node" is only
+  an older name for the same role) — laptop-class, anyone-runs, LOCAL P2P listings
+  + local storage only. No avalanchego, no stake, no KYC-3, no consensus, and it
+  never holds user funds. Its installers live in [`listing-node/`](listing-node/README.md)
+  (NSIS Windows setup, self-contained Linux archive, macOS archive) and are built
+  by `scripts/release/publish-build.mjs --component listing-node`.
+  The old `service-node` component is **retired**: it is not built, packaged or
+  published as a separate unit. The legacy `service-desktop/` Electron launcher and
+  `service-linux/` headless package are retained for history only and are not
+  produced or published; do not use them for new installs.
 
-All three verify every artifact against the on-chain trust anchor (below) and
-share the `shared/` verification primitives.
+The active installers verify every artifact against the on-chain trust anchor
+(below) and share the `shared/` verification primitives.
 
 This directory is **build/packaging tooling**; it does not change the running
 production validators, which keep their current systemd units and manual
@@ -113,9 +114,11 @@ service node (the Phase-1 credential gap is closed). Auto-application stays
 **opt-in** (`OBZ_AUTO_UPDATE_MANDATORY`/`OBZ_AUTO_UPDATE_OPTIONAL`, default off).
 
 Remaining / known caveats:
-- `validator`, `service-node` and `listing-node` releases **are** published on mainnet
-  (`UpdateRegistry` `0xd8E2a242…648B`, all at 1.0.13 as of 2026-11-09), so `verifyArtifact`
-  has a real hash to compare against and the listing node's auto-update path is live.
+- `validator` and `listing-node` releases **are** published on mainnet (listing-node at
+  1.0.22 as of 2026-12-28; `UpdateRegistry`), so `verifyArtifact` has a real hash to
+  compare against and the listing node's auto-update path is live. The retired
+  `service-node` component has historical on-chain records only (last 1.0.19); no new
+  `service-node` release is produced or published.
 - **External-validator P-Chain self-registration** on the PoS subnet is a guided
   manual step (decision 2026-06-01), not yet automated.
 - **OS code-signing**: Authenticode for the listing-node installer and its uninstaller

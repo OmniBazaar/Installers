@@ -1,4 +1,9 @@
-# OmniBazaar Service Node — Desktop App
+# OmniBazaar Service Node — Desktop App (RETIRED)
+
+> **Retired 2026-12-29.** "Service node" is only an older name for the listing node.
+> This legacy Electron launcher is **not built, packaged, or published** as a
+> separate component (its CI jobs are disabled and it is not a release target).
+> Use the listing-node installers instead. The files here are retained for history only.
 
 A cross-platform desktop launcher (Windows / macOS / Linux) that lets anyone run
 an OmniBazaar **service node** without a terminal, Docker, or handling a private

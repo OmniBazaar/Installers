@@ -1,10 +1,13 @@
 # OmniBazaar installer release pipeline.
 #
-# Produces every node-software artifact for a tagged release and attaches them to
-# the GitHub Release:
-#   - Service Node desktop app:  Windows .exe (NSIS), macOS .dmg, Linux AppImage + .deb
-#   - Headless Linux packages:   omnibazaar-gateway_<v>_amd64.deb,
-#                                omnibazaar-service-node_<v>_amd64.deb
+# ACTIVE tier-2 component is listing-node only ("service node" is only an older
+# name for the same role); service-node is retired and must not be produced as a
+# separate component. The legacy service-node desktop jobs are disabled below,
+# and the server job builds only the gateway .deb.
+#
+# Produces node-software artifacts for a tagged release and attaches them to the
+# GitHub Release:
+#   - Headless Linux gateway package: omnibazaar-gateway_<v>_amd64.deb
 #   - Release tarballs + verifier bundle (the on-chain-verified install payload)
 #
 # Build hosts — each OS builds on its OWN native runner so the staged
@@ -59,7 +62,10 @@ jobs:
   # Each OS builds on its own native runner so the staged node_modules carry the
   # right native binaries (sharp ships per-platform via optionalDependencies;
   # building --win on Linux/Wine would bundle Linux binaries — broken on Windows).
+  # RETIRED 2026-12-29: service-node is an older name for listing-node, not a
+  # separate component. Disabled so no new service-node artifact is produced.
   desktop-linux:
+    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -89,6 +95,7 @@ jobs:
 
   # ── Desktop app: Windows on a GitHub-hosted Windows runner ───────────────────
   desktop-windows:
+    if: ${{ false }} # service-node retired — listing-node is the only tier-2 package
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -120,6 +127,7 @@ jobs:
 
   # ── Desktop app: macOS on a GitHub-hosted runner (signed + notarized) ────────
   desktop-macos:
+    if: ${{ false }} # service-node retired — listing-node is the only tier-2 package
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
@@ -181,15 +189,12 @@ jobs:
           bash gateway-linux/packaging/build-deb.sh \
             --payload "$VALIDATOR_PAYLOAD" --verifier dist \
             --version "$OBZ_VERSION" --out ./out
-      - name: Build service-node .deb
-        run: |
-          bash service-linux/packaging/build-deb.sh \
-            --payload "$VALIDATOR_PAYLOAD" --verifier dist \
-            --version "$OBZ_VERSION" --out ./out
       - name: Build release tarballs + verifier bundle
         run: |
           # Source tarball (build-on-target); verifier bundle = shared CLI + ethers.
-          echo "Produces omnibazaar-{validator,service-node}-$OBZ_VERSION.tar.gz +"
+          # service-node is retired — only validator is produced here. listing-node
+          # installers are built by the main repo's publish-build.mjs.
+          echo "Produces omnibazaar-validator-$OBZ_VERSION.tar.gz +"
           echo "omnibazaar-verifier-$OBZ_VERSION.tar.gz for /node-software/ hosting."
       - name: Attach to GitHub Release
         uses: softprops/action-gh-release@v2

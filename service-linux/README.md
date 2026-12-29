@@ -1,4 +1,9 @@
-# Service Node — Linux package
+# Service Node — Linux package (RETIRED)
+
+> **Retired 2026-12-29.** "Service node" is only an older name for the listing node.
+> This legacy package is **not built, packaged, or published** as a separate
+> component. Use the listing-node installers instead. The files here are retained
+> for history only.
 
 Headless server install for an OmniCoin L1 **service node** (also called the
 "listing node" — one role, two names). A service node hosts **LOCAL P2P listings
