@@ -63,7 +63,7 @@ from anywhere else, which is why it is stated twice: on the row and above the ta
 ```
 NODE_WINDOWS_ZIP=node-v20.18.0-win-x64.zip \
 PG_WINDOWS_ZIP=postgresql-16.4-1-windows-x64-binaries.zip \
-  node build-bundle.mjs --validator ../../Validator --out ./out --version 1.0.22
+  node build-bundle.mjs --validator ../../Validator --out ./out --version 1.0.23
 ```
 
 Or, with both already extracted: `--node-runtime <dir> --pg-dir <dir>`. `--version` is
@@ -71,11 +71,10 @@ normalized (an optional `v` or `listing-node-v` prefix is stripped) and is writt
 `app/package.json`, the artifact filename and the NSIS `-DVERSION` value. Then:
 
 ```
-mkdir -p dist && makensis -DVERSION=1.0.22 omnibazaar-listing-node.nsi
+mkdir -p dist && makensis -DVERSION=1.0.23 omnibazaar-listing-node.nsi
 ```
 
-Release 1.0.22 yields `dist/omnibazaar-listing-node-1.0.22-win-x64-setup.exe`
-(54,183,784 bytes, built 2026-12-28). `build-artifacts.mjs` normally invokes
+Release 1.0.23 yields `dist/omnibazaar-listing-node-1.0.23-win-x64-setup.exe`. `build-artifacts.mjs` normally invokes
 `build-bundle.mjs` and `makensis` for you with one version argument. It writes
 `listing-node-artifacts.json` beside the artifacts; on the publisher's machine pass
 `--manifest-key-file <0600 key file>` (or `--manifest-signature <hex>`) to also write
