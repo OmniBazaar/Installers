@@ -171,9 +171,21 @@ describe("the NSIS installer", () => {
     expect(iss).toContain('VIAddVersionKey "ProductVersion" "${VERSION}"');
   });
 
-  it("runs the same manager the Linux installer drives", () => {
-    expect(iss).toContain('"$INSTDIR\\app\\${APPEXE}" install --root "$INSTDIR"');
-    expect(iss).toContain('"$INSTDIR\\app\\${APPEXE}" start --root "$INSTDIR"');
+  it("runs the same manager the Linux installer drives through bundled node.exe", () => {
+    // nsExec/Exec use CreateProcess and cannot run a .cmd wrapper directly;
+    // calling ${APPEXE} there fails before the manager starts and writes no
+    // install.log. Run node.exe + the manager script, exactly like uninstall.
+    expect(iss).toContain(
+      'nsExec::ExecToLog \'"$INSTDIR\\app\\node.exe" "$INSTDIR\\app\\dist\\cli\\listingNodeManage.js" install --root "$INSTDIR"\'',
+    );
+    expect(iss).toContain(
+      'nsExec::ExecToLog \'"$INSTDIR\\app\\node.exe" "$INSTDIR\\app\\dist\\cli\\listingNodeManage.js" start --root "$INSTDIR"\'',
+    );
+    expect(iss).toContain(
+      'Exec \'"$INSTDIR\\app\\node.exe" "$INSTDIR\\app\\dist\\cli\\listingNodeManage.js" dashboard --root "$INSTDIR"\'',
+    );
+    expect(iss).not.toContain('nsExec::ExecToLog \'"$INSTDIR\\app\\${APPEXE}"');
+    expect(iss).not.toContain('Exec \'"$INSTDIR\\app\\${APPEXE}"');
   });
 });
 

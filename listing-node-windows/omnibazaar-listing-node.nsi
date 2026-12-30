@@ -165,19 +165,23 @@ Section "Install"
   ; into the installer's own detail pane AND leaves the manager's log file. The exit
   ; code is CHECKED: a failed install must not be followed by "start", whose "no
   ; identity" message is what hid the real error last time.
+  ; 🛑 Run node.exe + the manager script directly. nsExec uses CreateProcess,
+  ; which cannot execute a .cmd wrapper; calling ${APPEXE} there fails before the
+  ; manager starts and therefore never creates install.log. This matches the
+  ; direct-node pattern the Uninstall section already uses.
   DetailPrint "Log file: $INSTDIR\logs\install.log"
   DetailPrint "Creating the node's database and identity (this takes a minute) ..."
-  nsExec::ExecToLog '"$INSTDIR\app\${APPEXE}" install --root "$INSTDIR"'
+  nsExec::ExecToLog '"$INSTDIR\app\node.exe" "$INSTDIR\app\dist\cli\listingNodeManage.js" install --root "$INSTDIR"'
   Pop $0
   StrCmp $0 "0" installOk
 
   MessageBox MB_ICONSTOP|MB_OK \
-    "The node could not finish installing.$\r$\n$\r$\nThe details are in:$\r$\n$INSTDIR\logs\install.log$\r$\n$\r$\nSend that file, plus the folder listing of $INSTDIR.$\r$\n$\r$\nNo transaction was sent on chain. The installer did not create shortcuts or an uninstall entry. Check $INSTDIR\config\listing-node.env to see whether an identity is already present; existing data and identity are kept. Fix the cause and run the installer again."
+    "The node could not finish installing (exit code $0).$\r$\n$\r$\nThe details are in:$\r$\n$INSTDIR\logs\install.log$\r$\n$\r$\nSend that file, plus the folder listing of $INSTDIR.$\r$\n$\r$\nNo transaction was sent on chain. The installer did not create shortcuts or an uninstall entry. Check $INSTDIR\config\listing-node.env to see whether an identity is already present; existing data and identity are kept. Fix the cause and run the installer again."
   Goto installFailed
 
   installOk:
   DetailPrint "Starting the node ..."
-  nsExec::ExecToLog '"$INSTDIR\app\${APPEXE}" start --root "$INSTDIR"'
+  nsExec::ExecToLog '"$INSTDIR\app\node.exe" "$INSTDIR\app\dist\cli\listingNodeManage.js" start --root "$INSTDIR"'
   Pop $0
   StrCmp $0 "0" nodeUp nodeDown
 
@@ -192,7 +196,7 @@ Section "Install"
   ; healthy at this point (the manager waits for /health before returning 0), and the
   ; dashboard command refuses politely if it is not.
   DetailPrint "Opening the dashboard ..."
-  Exec '"$INSTDIR\app\${APPEXE}" dashboard --root "$INSTDIR"'
+  Exec '"$INSTDIR\app\node.exe" "$INSTDIR\app\dist\cli\listingNodeManage.js" dashboard --root "$INSTDIR"'
 
   afterStart:
 
